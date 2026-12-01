@@ -107,6 +107,10 @@ HttpHead parse_http_head(std::string_view data, size_t max_body) {
                 return fail(400, "malformed header field");
         const std::string key = lower(name);
         const std::string_view value = trim(field.substr(colon + 1));
+        if (key == "x-studio-request" && value == "1")
+            head.studio_request = true;
+        if (key == "sec-fetch-site" && value != "same-origin" && value != "none")
+            head.studio_cross_site = true;
         if (key == "transfer-encoding")
             return fail(411, "chunked transfer-encoding not supported; send Content-Length");
         if (key == "content-length") {
