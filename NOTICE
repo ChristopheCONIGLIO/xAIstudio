@@ -1,6 +1,6 @@
-# Third-party notices — xllama
+# Third-party notices — xAI studio
 
-This file is an attribution list for the packages xllama distributes.
+xAI studio is built on xllama. This inherited attribution list covers engine and model components; verify the exact package contents for each xAI studio build.
 It is **not** legal advice. Verify licence texts against the versions
 actually shipped in each release (`uwp/packages.config`, `vendor/*/SHA256SUMS`,
 submodule pin). Redistributed runtime licence texts also ship in the MSIX

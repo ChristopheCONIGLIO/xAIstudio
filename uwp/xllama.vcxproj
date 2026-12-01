@@ -303,6 +303,14 @@
       <DeploymentContent>true</DeploymentContent>
       <TargetPath>models\manifest.json</TargetPath>
     </None>
+    <None Include="studio\index.html" Condition="'$(XllamaStoreSku)' != 'true'">
+      <DeploymentContent>true</DeploymentContent>
+      <TargetPath>studio\index.html</TargetPath>
+    </None>
+    <None Include="studio\favicon.svg" Condition="'$(XllamaStoreSku)' != 'true'">
+      <DeploymentContent>true</DeploymentContent>
+      <TargetPath>studio\favicon.svg</TargetPath>
+    </None>
   </ItemGroup>
 
   <!-- Redistributed runtime licence texts. TargetPath puts them in
