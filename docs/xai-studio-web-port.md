@@ -1,16 +1,35 @@
-# xAI studio — portage web embarqué (branche de travail)
+# Studio architecture
 
-Source UI : gptconnector/projects/2026-11-30-xbox-ai-chat (V30). HTML/CSS et éditeur visuel conservés. Le navigateur envoie des commandes same-origin à /studio et consulte l'état du worker ; les requêtes d'inférence, imports, graphes, répétitions et sauvegardes sont exécutés dans le processus Xbox. Aucun PHP, IndexedDB ou localStorage.
+xAI studio is an Xbox UWP application with a C++ inference backend derived from [xllama](https://github.com/gianlucamazza/xllama) and an embedded browser interface.
 
-- GET / : interface embarquée, /health : ancien diagnostic JSON.
-- POST /studio avec X-Studio-Request: 1 : status, start, stop, load, save, sessions, clearImages, prefs, prefsSave.
-- LocalState studio-workflows.json (24 MiB), studio-sessions.json (64 MiB), studio-preferences.json (8 KiB) ; remplacement via StorageFile.
-- Une seule tâche studio à la fois ; calcul via les handlers xllama existants et la même admission.
-- Workflow : plan topologique côté Xbox, actions joignables depuis le déclencheur, répétitions et checkpoints. Les sorties et images sont relues à la reconnexion.
-- Import : catalogue embarqué et fichiers épinglés, téléchargement et chargement côté serveur. Les routes /v1 et /api restent disponibles hors tâche studio.
-- Les tâches continuent après fermeture du navigateur, tant que l'application Xbox reste active. En cas d'arrêt de la console, les workflows interrompus sont marqués arrêtés à la reprise.
-- Pas de contrôle d'accès utilisateur : réseau local de confiance uniquement ; le marqueur same-origin évite les appels ordinaires depuis un autre site, sans constituer une authentification.
-- Le stockage est commun à tous les navigateurs de la Xbox, pas de migration automatique des données du site distant.
-- Annulation texte via le drapeau du moteur ; image via le drapeau diffusion ; pas d'annulation d'un import en cours, comme dans V30.
+## Components
 
-**Statut :** intégration de travail, syntaxe JavaScript vérifiée ; compilation UWP et test sur Xbox non effectués. Ne pas fusionner main avant revue et validation.
+- `uwp/MainPage.cpp`: native Xbox welcome screen, initial model provisioning and server URL.
+- `uwp/studio/index.html`: embedded web workspace (Conversation, Image, Workflow, Runs, Settings).
+- `uwp/api-server.cpp`: HTTP server, static assets and compatible inference routes.
+- `uwp/studio-server.inc`: studio commands, job orchestration and persistent storage.
+- `src/bridge/` and `include/xllama/`: inherited inference engine.
+
+The browser sends commands; model inference, model imports, workflow scheduling and persistence run on Xbox. No PHP, IndexedDB or localStorage is used by the embedded workspace.
+
+## Local API
+
+GET `/` serves the studio; GET `/health` serves the engine diagnostic. POST `/studio` requires the `X-Studio-Request: 1` header.
+
+Actions include `status`, `start`, `stop`, `load`, `save`, `sessions`, `sessionEdit`, `clearImages`, `prefs` and `prefsSave`. Session editing supports pin, rename and delete. The existing `/v1` and `/api` routes remain available outside an active studio job.
+
+One studio job runs at a time. Workflow execution is topological, starts from the trigger, and checkpoints results after each step. The worker survives browser disconnection, not app suspension or shutdown. An unfinished workflow is marked interrupted on restart.
+
+## Persistence
+
+| LocalState file | Limit |
+| --- | --- |
+| studio-workflows.json | 24 MiB |
+| studio-sessions.json | 64 MiB |
+| studio-preferences.json | 8 KiB |
+
+The server uses revision counters and file replacement to coordinate updates. No authentication is implemented; the same-origin marker is not an access-control boundary. Use a trusted LAN.
+
+## Validation
+
+The initial integrated web studio was compiled and exercised on Xbox Series X. Current UI changes and new session editing commands have received JavaScript syntax review but require a new UWP build and console validation.

@@ -1,51 +1,11 @@
-# Security Policy
+# Security
 
-## Supported versions
+xAI studio is an early Developer Mode project for trusted local networks.
 
-xllama moves fast and only the latest tagged release receives security fixes.
+The embedded HTTP server starts automatically and has no authentication or per-user isolation. Anyone who can reach the port may access stored conversations, images, workflows and inference endpoints. Do not forward it to the internet or use it on a shared/untrusted network.
 
-| Version        | Supported |
-| -------------- | --------- |
-| latest release | ✅        |
-| older tags     | ❌        |
+Use only packages from this repository, verify available SHA-256 checksums, and import models from trusted sources.
 
-## Reporting a vulnerability
+Report suspected vulnerabilities privately through the repository's [Security page](https://github.com/ChristopheCONIGLIO/xAIstudio/security) if private reporting is available, or contact the maintainer without publishing exploit details. Include the commit/build, console type, and steps to reproduce.
 
-Use GitHub's **private vulnerability reporting**:
-<https://github.com/gianlucamazza/xllama/security/advisories/new>
-
-Please do not open public issues for suspected vulnerabilities.
-
-Include: affected version/commit, build target (UWP/x64 or Linux), reproduction
-steps or PoC, and expected vs actual behaviour.
-
-## Scope
-
-In scope:
-
-- The LAN HTTP endpoint (`SessionHub` surface): request parsing, auth-less
-  exposure defaults, path traversal via persisted state files
-- MSIX packaging / AppContainer sandbox escapes reachable from app content
-- Model-loading paths (GGUF / ONNX) parsing untrusted model files
-
-Out of scope:
-
-- Anything requiring **retail-console** modification or hardware attacks
-  (the project ships Developer Mode only)
-- Attacks that require an already-compromised dev machine
-- Reports about bundled upstream code where the fix belongs upstream
-  (`llama.cpp`, ONNX Runtime) — still welcome, but may be routed there
-
-## Notes for reporters
-
-The LAN endpoint is opt-in and default OFF, binds to the local network only,
-and requires the app in the foreground (UWP PLM). It carries no authentication
-by design — it is a single-operator research tool, not a multi-user service.
-Reports demonstrating impact beyond "anyone on the LAN can call a documented
-endpoint" are especially valuable.
-
-## Response targets
-
-- Acknowledgement: within ~7 days
-- Triage verdict: within ~30 days
-- Fix or mitigation: best effort alongside regular releases
+For bugs in the inherited inference engine, reports may be coordinated with [xllama](https://github.com/gianlucamazza/xllama). The original engine notices and licences remain in place.
