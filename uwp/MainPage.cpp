@@ -393,15 +393,15 @@ void MainPageController::BuildStudioUI() {
     screen.Children().Append(content);
 
     auto github = line(L"github.com/ChristopheCONIGLIO/xAIstudio", 13, muted);
-    github.HorizontalAlignment(HorizontalAlignment::Right);
+    github.HorizontalAlignment(HorizontalAlignment::Left);
     github.VerticalAlignment(VerticalAlignment::Bottom);
-    github.TextAlignment(TextAlignment::Right);
+    github.TextAlignment(TextAlignment::Left);
     screen.Children().Append(github);
 
-    auto credit = line(L"Powered by xllama · Gianluca Mazza", 13, muted);
-    credit.HorizontalAlignment(HorizontalAlignment::Left);
+    auto credit = line(L"Powered by github.com/gianlucamazza/xllama", 13, muted);
+    credit.HorizontalAlignment(HorizontalAlignment::Right);
     credit.VerticalAlignment(VerticalAlignment::Bottom);
-    credit.TextAlignment(TextAlignment::Left);
+    credit.TextAlignment(TextAlignment::Right);
     screen.Children().Append(credit);
     m_root.Content(screen);
 }
