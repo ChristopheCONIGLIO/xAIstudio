@@ -225,7 +225,8 @@ void st_validate_runs(JsonArray const& runs) {
             }
         }
         for (const auto& row:results) {
-            auto rec=row.Value().GetObject(), key=winrt::to_string(row.Key()), state=st_str(rec,L"status");
+            auto rec=row.Value().GetObject();
+            auto key=winrt::to_string(row.Key()), state=st_str(rec,L"status");
             st_require(st_valid_id(key)&&(state=="running"||state=="done"||state=="error")&&
                 st_text_limit(rec,L"output",320000)&&st_text_limit(rec,L"error",8000,true)&&
                 st_text_limit(rec,L"requestPrompt",320000,true)&&st_text_limit(rec,L"model",512,true)&&
