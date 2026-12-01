@@ -2072,7 +2072,8 @@ std::string handle_training_status() {
 }
 
 // POST /v1/images/generations — same guardrails as the Image dialog (steps 1–4).
-std::string handle_images_locked(const std::string& body, const char*& status) {
+std::string handle_images_locked(const std::string& body, const char*& status,
+                                 std::atomic<bool>* studio_abort = nullptr) {
     JsonObject root{nullptr};
     if (!JsonObject::TryParse(winrt::to_hstring(body), root) || root == nullptr) {
         status = "400 Bad Request";
@@ -2108,6 +2109,10 @@ std::string handle_images_locked(const std::string& body, const char*& status) {
             ::xllama::utf8_to_wstring(::xllama::resolve_local_path("diffuse-cancel.flag")).c_str());
     }
 
+    if (studio_abort && studio_abort->load()) {
+        status = "409 Conflict";
+        return openai_error_json("Stopped");
+    }
     // The caller holds hub.mtx. Free the resident chat model first when the
     // pipeline would not fit next to it (#548).
     if (::xllama::make_room_for_transient_job_locked(

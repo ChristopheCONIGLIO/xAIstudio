@@ -185,6 +185,63 @@ StudioGraph st_graph(JsonObject const& w, bool execute) {
     if (execute) st_require(action,"Connect an AI action to the trigger");
     return g;
 }
+bool st_text_limit(JsonObject const& obj,const wchar_t* name,size_t limit,bool optional=false) {
+    if (!obj.HasKey(name)) return optional;
+    auto value=obj.GetNamedValue(name);
+    return value.ValueType()==JsonValueType::String && winrt::to_string(value.GetString()).size()<=limit;
+}
+bool st_integer(JsonObject const& obj,const wchar_t* name,double low,double high,bool optional=false) {
+    if (!obj.HasKey(name)) return optional;
+    auto value=obj.GetNamedValue(name);
+    if (value.ValueType()!=JsonValueType::Number) return false;
+    auto n=value.GetNumber();
+    return std::isfinite(n)&&n>=low&&n<=high&&std::floor(n)==n;
+}
+void st_validate_runs(JsonArray const& runs) {
+    st_require(runs.Size()<=50,"Too many runs");
+    std::unordered_set<std::string> ids;
+    for (const auto& entry:runs) {
+        auto run=entry.GetObject();
+        auto id=st_str(run,L"id"),status=st_str(run,L"status");
+        st_require(st_valid_id(id)&&ids.insert(id).second&&
+            (status=="running"||status=="done"||status=="error"||status=="stopped")&&
+            st_text_limit(run,L"started",40)&&st_text_limit(run,L"ended",40,true),
+            "Invalid run");
+        auto results=run.GetNamedObject(L"results");
+        auto assets=run.GetNamedObject(L"assets",JsonObject());
+        st_require(results.Size()<=25&&assets.Size()<=25,"Too many run results");
+        for (const auto& row:assets) {
+            auto key=winrt::to_string(row.Key());
+            auto data=winrt::to_string(row.Value().GetString());
+            st_require(key.size()==24&&std::all_of(key.begin(),key.end(),[](unsigned char c){return std::isxdigit(c)!=0;})&&
+                data.size()<=4*1024*1024&&data.rfind("iVBORw0KGgo",0)==0,"Invalid image asset");
+        }
+        if (run.HasKey(L"outputNodes")) {
+            auto outputs=run.GetNamedArray(L"outputNodes");
+            st_require(outputs.Size()<=25,"Too many final results");
+            for (const auto& entry:outputs) {
+                auto output=entry.GetObject();
+                st_require(st_valid_id(st_str(output,L"id"))&&st_text_limit(output,L"title",320),"Invalid final result");
+            }
+        }
+        for (const auto& row:results) {
+            auto rec=row.Value().GetObject(), key=winrt::to_string(row.Key()), state=st_str(rec,L"status");
+            st_require(st_valid_id(key)&&(state=="running"||state=="done"||state=="error")&&
+                st_text_limit(rec,L"output",320000)&&st_text_limit(rec,L"error",8000,true)&&
+                st_text_limit(rec,L"requestPrompt",320000,true)&&st_text_limit(rec,L"model",512,true)&&
+                st_text_limit(rec,L"title",320,true)&&st_text_limit(rec,L"started",40,true)&&
+                st_text_limit(rec,L"finish",80,true)&&
+                st_integer(rec,L"http",0,599,true)&&st_integer(rec,L"tokens",0,10000000,true)&&
+                std::isfinite(rec.GetNamedNumber(L"ms",0)), "Invalid run result");
+            if (rec.HasKey(L"assetId"))
+                st_require(assets.HasKey(rec.GetNamedString(L"assetId")),"Missing image asset");
+            if (rec.HasKey(L"type")) {
+                auto type=st_str(rec,L"type");
+                st_require(type=="input"||type=="text"||type=="image"||type=="output","Invalid result type");
+            }
+        }
+    }
+}
 void st_validate_library(JsonObject const& lib) {
     st_require(lib.GetNamedNumber(L"schema",0)==8, "Invalid workflow library schema");
     auto flows=lib.GetNamedArray(L"workflows");
@@ -196,7 +253,7 @@ void st_validate_library(JsonObject const& lib) {
         st_require(st_valid_id(id) && ids.insert(id).second &&
                    st_str(w,L"name").size()<=400,"Invalid workflow");
         (void)st_graph(w,false);
-        st_require(w.GetNamedArray(L"runs").Size()<=50,"Too many runs");
+        st_validate_runs(w.GetNamedArray(L"runs"));
     }
     st_require(ids.count(st_str(lib,L"active"))!=0,"Unknown active workflow");
 }
@@ -315,7 +372,7 @@ std::string st_image(std::string_view prompt,double steps,double seed) {
     st_require(!g_studio_stop.load(),"Stopped");
     auto ticket=activity().begin("studio-image");
     const char* status="200 OK";
-    auto json=handle_images_locked(winrt::to_string(p.Stringify()),status);
+    auto json=handle_images_locked(winrt::to_string(p.Stringify()),status,&g_studio_stop);
     record_outcome(ticket,status,json);
     if (http_code(status)!=200) throw std::runtime_error(error_text(json));
     auto result=JsonObject::Parse(winrt::to_hstring(json));
@@ -609,6 +666,29 @@ void st_worker(std::string body) {
       catch (const std::exception& e) {error=e.what();}
       catch (...) {error="Unexpected studio job error";}
     std::lock_guard<std::mutex> lock(g_studio_mutex);
+    if (!error.empty() && st_str(g_studio_job,L"kind")=="workflow") {
+        try {
+            auto lib=st_read("studio-workflows.json");
+            if (lib) {
+                auto flow=st_find(lib.GetNamedArray(L"workflows"),st_str(g_studio_job,L"workflowId"));
+                if (flow) {
+                    auto run=st_find(flow.GetNamedArray(L"runs"),st_str(g_studio_job,L"runId"));
+                    if (run&&st_str(run,L"status")=="running") {
+                        st_set(run,L"status",g_studio_stop.load()?"stopped":"error");
+                        st_set(run,L"ended",st_now());
+                        for (const auto& row:run.GetNamedObject(L"results")) {
+                            auto rec=row.Value().GetObject();
+                            if (st_str(rec,L"status")=="running") {
+                                st_set(rec,L"status","error");
+                                st_set(rec,L"error","Job interrupted; see worker error");
+                            }
+                        }
+                        st_save_workflows(lib);
+                    }
+                }
+            }
+        } catch (...) {}
+    }
     st_set(g_studio_job,L"status",g_studio_stop.load()?"stopped":error.empty()?"done":"error");
     st_set(g_studio_job,L"error",error);
     st_set(g_studio_job,L"ended",st_now());
@@ -674,10 +754,14 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req) {
             } else if (action=="load") {
                 auto lib=st_read("studio-workflows.json");
                 if (lib) out.Insert(L"data",lib); else out.Insert(L"data",JsonValue::CreateNullValue());
+                st_num(out,L"workflowRevision",static_cast<double>(g_studio_workflow_rev));
             } else if (action=="save") {
                 st_require(!g_studio_busy.load(),"Studio is running");
+                st_require(request.GetNamedNumber(L"expectedRevision",static_cast<double>(g_studio_workflow_rev))==static_cast<double>(g_studio_workflow_rev),
+                           "Workflow changed on Xbox. Reload it before saving.");
                 auto data=request.GetNamedObject(L"data");
                 st_validate_library(data); st_save_workflows(data);
+                st_num(out,L"workflowRevision",static_cast<double>(g_studio_workflow_rev));
             } else if (action=="sessions") {
                 out.Insert(L"data",st_sessions().GetNamedArray(L"sessions"));
             } else if (action=="clearImages") {
@@ -693,6 +777,8 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req) {
                 auto kind=st_str(request,L"kind");
                 st_require(kind=="workflow"||kind=="chat"||kind=="image"||kind=="pull","Unknown job");
                 if (kind=="workflow"&&request.HasKey(L"data")) {
+                    st_require(request.GetNamedNumber(L"expectedRevision",static_cast<double>(g_studio_workflow_rev))==static_cast<double>(g_studio_workflow_rev),
+                               "Workflow changed on Xbox. Reload it before running.");
                     auto data=request.GetNamedObject(L"data"); st_validate_library(data); st_save_workflows(data);
                 }
                 g_studio_job=JsonObject(); g_studio_answer.clear(); g_studio_reasoning.clear();

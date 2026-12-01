@@ -445,7 +445,7 @@ function wfEnvelope(){if(!wfLibraryData.workflows.length){wfData.id=wfData.id||'
 
 function wfActivate(id){const w=wfLibraryData.workflows.find(x=>x.id===id);if(!w)return;wfMigrate(w);wfData=w;wfMode='edit';$('workflowView').dataset.mode='edit';$('wfEditMode').setAttribute('aria-pressed','true');$('wfSimMode').setAttribute('aria-pressed','false');wfLibraryData.active=id;wfRunId=w.runs[0]?.id||null;wfSelected=null;wfArmed=null;wfDrag=null;wfViewReady=false;if($('nodeDialog').open)$('nodeDialog').close();renderWorkflow();renderLibrary();if(!$('workflowView').hidden)requestAnimationFrame(wfFitView)}
 function wfInstall(data){wfLibraryData=wfNormalize(data)||{schema:8,active:'legacy',updatedAt:0,workflows:[{...wfDefaults(),id:'legacy'}]};for(const w of wfLibraryData.workflows)wfMigrate(w);wfActivate(wfLibraryData.workflows.some(w=>w.id===wfLibraryData.active)?wfLibraryData.active:wfLibraryData.workflows[0].id)}
-async function loadWorkflow(explicit=true){if(workflowRunning||wfLoading||wfSaving)return;if(explicit&&wfDirty&&!confirm(uiT('Recharger les workflows enregistrés ?')))return;wfLoading=true;wfControls();wfError();try{await studioSyncWorkflows();wfStorage(wfDirty?'Modifications non enregistrées':'Enregistré sur serveur')}catch(e){wfServer=false;wfStorage('Stockage Xbox indisponible');wfError(e.message)}finally{wfLoaded=true;wfLoading=false;renderWorkflow();renderLibrary();renderCalls();wfControls()}}
+async function loadWorkflow(explicit=true){if(workflowRunning||wfLoading||wfSaving)return;if(explicit&&wfDirty&&!confirm(uiT('Recharger les workflows enregistrés ?')))return;clearTimeout(studioSaveTimer);wfLoading=true;wfControls();wfError();try{await studioSyncWorkflows();wfStorage(wfDirty?'Modifications non enregistrées':'Enregistré sur serveur')}catch(e){wfServer=false;wfStorage('Stockage Xbox indisponible');wfError(e.message)}finally{wfLoaded=true;wfLoading=false;renderWorkflow();renderLibrary();renderCalls();wfControls()}}
 async function saveWorkflow(quiet=false){const ok=await wfCheckpoint();if(ok&&!quiet)wfError();return ok}
 let wfMenuId=null;
 function wfOpenRename(id){const w=wfEnvelope().workflows.find(x=>x.id===id);if(!w||workflowRunning||wfLoading)return;const dialog=$('wfRenameDialog');$('wfRenameId').value=id;$('wfRenameInput').value=w.name;wfMenuId=null;renderLibrary();if(!dialog.open)dialog.showModal();$('wfRenameInput').focus();$('wfRenameInput').select()}
@@ -499,7 +499,7 @@ function renderCalls(){if($('callsView').hidden)return;const entries=allRuns(),s
 if($('callsTechnical').hidden)return;const items=selected?callItems(selected.run,selected.w):[];if(!items.some(x=>x.key===wfCallSelected))wfCallSelected=items.at(-1)?.key||'';const calls=$('callsList');calls.replaceChildren();if(!items.length)calls.append(wfElement('div','call-empty','Aucun appel IA enregistré pour cette exécution.'));for(const x of items){const row=wfElement('button','call-row');row.type='button';row.setAttribute('aria-current',String(x.key===wfCallSelected));row.append(wfElement('b','',x.title),wfElement('small','',new Date(x.rec.started||x.run.started).toLocaleTimeString(uiLocale())+' · '+(x.rec.model||'modèle non enregistré')),wfElement('span','call-state '+x.rec.status,({running:'● En cours',done:'✓ Terminé',error:'! Erreur'}[x.rec.status]||x.rec.status)));row.onclick=()=>{wfCallSelected=x.key;renderCalls()};calls.append(row)}const x=items.find(a=>a.key===wfCallSelected),rec=x?.rec;$('callTitle').textContent=x?.title||'Sélectionne un appel';$('callMeta').textContent=rec?[rec.model,rec.http?'HTTP '+rec.http:'',rec.status==='running'?'En cours':(Number(rec.ms||0)/1000).toFixed(2)+' s',rec.tokens!=null?rec.tokens+' tokens':'',rec.budget?'budget '+rec.budget:'',rec.finish?'Fin : '+rec.finish:''].filter(Boolean).join(' · '):'—';$('callPrompt').textContent=rec?.requestPrompt||'—';showResult($('callResponse'),selected?.run,rec,{download:true});$('callError').textContent=rec?.error||'';$('callErrorGroup').hidden=!rec?.error;$('callCopy').disabled=!rec?.output||!!rec?.assetId}
 $('callsDetails').onclick=()=>{const show=$('callsTechnical').hidden;$('callsTechnical').hidden=!show;$('callsDetails').setAttribute('aria-expanded',String(show));$('callsDetails').textContent=show?'Masquer les détails':'Détails techniques';renderCalls()};$('callCopy').onclick=async()=>{const selected=selectedCallRun();const item=selected&&callItems(selected.run,selected.w).find(x=>x.key===wfCallSelected);if(item)try{await studioCopy(item.rec.output||'')}catch{$('callErrorGroup').hidden=false;$('callError').textContent='Copie indisponible.'}};
 function wfUpdateOutput(id){const rec=wfRecord(id),el=Array.from($('wfNodes').children).find(x=>x.dataset.id===id);if(el){const v=el.querySelector('.wf-preview');if(v){v.textContent=rec.output||rec.error||'En attente du premier token…';v.scrollTop=v.scrollHeight}}if(wfModalId===id&&$('nodeDialog').open)renderInspector();renderCalls();updateLive()}
-function wfCheckpoint(){clearTimeout(studioSaveTimer);if(workflowRunning)return Promise.resolve(false);wfEnvelope().updatedAt=Date.now();wfSavePending=true;if(wfSaveTask)return wfSaveTask;wfSaving=true;wfControls();wfSaveTask=(async()=>{let ok=true;while(wfSavePending){wfSavePending=false;const snapshot=wfClone(wfEnvelope());try{await wfApi('save',{data:snapshot});wfServer=true;wfStorage('Enregistré sur serveur ✓');wfDirty=false}catch(e){wfServer=false;wfDirty=true;ok=false;wfStorage('Non enregistré sur Xbox');wfError(e.message)}}return ok})().finally(()=>{wfSaveTask=null;wfSaving=false;wfControls()});return wfSaveTask}
+function wfCheckpoint(){clearTimeout(studioSaveTimer);if(workflowRunning)return Promise.resolve(false);wfEnvelope().updatedAt=Date.now();wfSavePending=true;if(wfSaveTask)return wfSaveTask;wfSaving=true;wfControls();wfSaveTask=(async()=>{let ok=true;while(wfSavePending){wfSavePending=false;const snapshot=wfClone(wfEnvelope());try{const saved=await wfApi('save',{data:snapshot,expectedRevision:studioWorkflowRev});studioWorkflowRev=saved.workflowRevision;wfServer=true;wfStorage('Enregistré sur serveur ✓');wfDirty=false}catch(e){wfServer=false;wfDirty=true;ok=false;wfStorage('Non enregistré sur Xbox');wfError(e.message)}}return ok})().finally(()=>{wfSaveTask=null;wfSaving=false;wfControls()});return wfSaveTask}
 
 
 
@@ -597,7 +597,7 @@ async function studioSyncSessions(){
  sessionReady=true;renderSessionLists();controls()
 }
 async function studioSyncWorkflows(){
- const j=await wfApi('load'),data=wfNormalize(j.data);
+ const j=await wfApi('load'),data=wfNormalize(j.data);studioWorkflowRev=j.workflowRevision;
  if(!data){if(!wfLoaded)wfInstall(null);wfLoaded=true;wfServer=true;wfDirty=false;return}
  const oldId=wfLoaded?wfData.id:data.active,oldRun=wfRunId;
  wfLibraryData=data;
@@ -642,6 +642,7 @@ function studioMetrics(job){
 async function studioApply(state,initial=false){
  const previous=studioJob,wasBusy=studioBusy;
  studioJob=state.job||null;studioBusy=!!state.busy;
+ if(!workerConnected&&base)status('Xbox connectée','on');
  running=studioBusy;workflowRunning=studioActiveJob('workflow');pulling=studioActiveJob('pull');imageRunning=studioActiveJob('image');
  workerTask=studioBusy?({chat:'chat',image:'image',workflow:'workflow',pull:'download'}[studioJob.kind]||''):'';
  wfStop=workflowRunning&&!!state.stopping;
@@ -654,7 +655,7 @@ async function studioApply(state,initial=false){
   await studioSyncSessions();studioSessionRev=state.sessionRevision
  }
  if((!wfLoaded||studioWorkflowRev!==state.workflowRevision)&&(!wfDirty&&!wfSaving||workflowRunning||initial)){
-  await studioSyncWorkflows();studioWorkflowRev=state.workflowRevision
+  await studioSyncWorkflows()
  }
  if(studioActiveJob('chat')){
   if(!chatActive&&studioJob.sessionId){const item=chatSessions.find(x=>x.id===studioJob.sessionId);if(item)openChatSession(item)}
@@ -691,11 +692,11 @@ async function studioApply(state,initial=false){
    await oldConnect();await refreshCatalog()
   }
  }
- controls();renderSessionLists();if(!studioBusy&&!models.length&&Date.now()>studioNextConnect&&!connecting){studioNextConnect=Date.now()+5000;await oldConnect()}
+ if(initial||wasBusy!==studioBusy||previous?.id!==studioJob?.id){controls();renderSessionLists()}else updateLive();if(!studioBusy&&!models.length&&Date.now()>studioNextConnect&&!connecting){studioNextConnect=Date.now()+5000;await oldConnect()}
 }
 function studioPoll(){
  if(studioPollTask||studioSubmitting)return;
- studioPollTask=(async()=>{try{const s=await studioApi('status');if(!studioSubmitting)await studioApply(s)}catch(e){if(!base)status('Hors ligne','off');if(!sessionReady)sessionNotice('chat',e.message)}})().finally(()=>{studioPollTask=null})
+ studioPollTask=(async()=>{try{const s=await studioApi('status');if(!studioSubmitting)await studioApply(s)}catch(e){if(workerConnected){status('Hors ligne','off');controls()}if(!sessionReady)sessionNotice('chat',e.message)}})().finally(()=>{studioPollTask=null})
 }
 async function studioStart(kind,payload){
  if(studioBusy||studioSubmitting||running||connecting)return false;
@@ -735,7 +736,7 @@ async function generateImage(e){
 async function runWorkflow(){
  if(wfMode!=='sim'||workflowRunning||running||connecting||wfLoading||wfSaving||!base)return;
  wfError();wfRepeatCount=wfRepeatCount||1;
- try{await studioStart('workflow',{workflowId:wfData.id,repeat:wfRepeatCount,model:$('model').value,data:wfEnvelope()})}
+ try{await studioStart('workflow',{workflowId:wfData.id,repeat:wfRepeatCount,model:$('model').value,data:wfEnvelope(),expectedRevision:studioWorkflowRev})}
  catch(e){wfError(e.message)}
 }
 async function pullModel(m){
