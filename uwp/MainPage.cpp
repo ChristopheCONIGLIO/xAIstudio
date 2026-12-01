@@ -336,7 +336,7 @@ void MainPageController::BuildStudioUI() {
     mark.VerticalAlignment(VerticalAlignment::Center);
     logo.Child(mark);
     brand.Children().Append(logo);
-    auto title = line(L"xAIstudio", 45, ink);
+    auto title = line(L"xAI studio", 45, ink);
     title.FontWeight(FontWeights::Bold());
     title.VerticalAlignment(VerticalAlignment::Center);
     brand.Children().Append(title);
@@ -800,7 +800,7 @@ winrt::fire_and_forget MainPageController::ShowDisclaimerIfNeeded() {
     winrt::Windows::UI::Xaml::Controls::TextBlock body;
     body.TextWrapping(winrt::Windows::UI::Xaml::TextWrapping::Wrap);
     #ifndef XLLAMA_STORE_SKU
-    body.Text(L"xAIstudio automatically downloads text and image models and starts "
+    body.Text(L"xAI studio automatically downloads text and image models and starts "
               L"an unauthenticated API on your local network. Use only a trusted "
               L"network and do not forward its port to the internet. Inference "
               L"runs on this device. Generated outputs may be inaccurate or inappropriate. "
