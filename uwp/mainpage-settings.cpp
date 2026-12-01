@@ -230,7 +230,13 @@ winrt::fire_and_forget MainPageController::ShowSettings() {
     samplingReset.Content(winrt::box_value(L"Use the model's sampling values"));
     samplingReset.Click([edit, refresh_sampling](winrt::Windows::Foundation::IInspectable const&,
                                                  winrt::Windows::UI::Xaml::RoutedEventArgs const&) {
+        #ifndef XLLAMA_STORE_SKU
+        auto temperature = edit->user.temperature;
+        #endif
         edit->user = {};
+        #ifndef XLLAMA_STORE_SKU
+        edit->user.temperature = temperature;
+        #endif
         refresh_sampling(true);
     });
     auto nPredSlider = make_slider(m_n_predict, lim::kNPredictMin, lim::kNPredictMax, 16.0,
@@ -348,6 +354,7 @@ winrt::fire_and_forget MainPageController::ShowSettings() {
             }
         });
 
+    #ifdef XLLAMA_STORE_SKU
     // --- Phase 11 personalize (#116) ---
     const std::string samples_path =
         ::xllama::wstring_to_utf8(local_wpath(L"training\\samples.jsonl"));
@@ -381,16 +388,19 @@ winrt::fire_and_forget MainPageController::ShowSettings() {
     lanSamplesToggle.OnContent(winrt::box_value(L"On"));
     lanSamplesToggle.OffContent(winrt::box_value(L"Off — samples rated on the pad only"));
     lanSamplesToggle.IsOn(m_train_lan_samples);
+    #endif
 
     winrt::Windows::UI::Xaml::Controls::StackPanel panel;
     panel.Orientation(Orientation::Vertical);
     panel.Spacing(12);
+    #ifdef XLLAMA_STORE_SKU
     panel.Children().Append(modelBox);
     panel.Children().Append(loraStatus);
     panel.Children().Append(personalizeStatus);
     panel.Children().Append(lanSamplesToggle);
     panel.Children().Append(sysPromptBox);
     panel.Children().Append(tempSlider);
+    #endif
     panel.Children().Append(topPSlider);
     panel.Children().Append(topKSlider);
     panel.Children().Append(repSlider);
@@ -405,6 +415,7 @@ winrt::fire_and_forget MainPageController::ShowSettings() {
     panel.Children().Append(apiStatus);
     #endif
 
+    #ifdef XLLAMA_STORE_SKU
     // Store policy 11.16: a path to report inappropriate generative-AI output.
     // Opens the GitHub Issues form; internetClient is declared on both SKUs.
     winrt::Windows::UI::Xaml::Controls::HyperlinkButton reportLink;
@@ -412,6 +423,7 @@ winrt::fire_and_forget MainPageController::ShowSettings() {
     reportLink.NavigateUri(winrt::Windows::Foundation::Uri(
         L"https://github.com/gianlucamazza/xllama/issues/new?template=catalogue-report.yml"));
     panel.Children().Append(reportLink);
+    #endif
 
     winrt::Windows::UI::Xaml::Controls::ScrollViewer sv;
     sv.Content(panel);
@@ -422,8 +434,9 @@ winrt::fire_and_forget MainPageController::ShowSettings() {
     dlg.Title(winrt::box_value(L"Options"));
     dlg.Content(sv);
     dlg.PrimaryButtonText(L"Save");
-    dlg.SecondaryButtonText(L"Train on my feedback");
     dlg.CloseButtonText(L"Cancel");
+    #ifdef XLLAMA_STORE_SKU
+    dlg.SecondaryButtonText(L"Train on my feedback");
     const bool train_idle = !m_train_running.load();
     const auto can_train = [sample_counts, base_hint, train_idle](bool include_lan) {
         return sample_counts.usable(include_lan) > 0 && !base_hint.empty() && train_idle;
@@ -438,6 +451,7 @@ winrt::fire_and_forget MainPageController::ShowSettings() {
         if (auto dialog = weak_dlg.get())
             dialog.IsSecondaryButtonEnabled(can_train(on));
     });
+    #endif
     dlg.XamlRoot(m_root.XamlRoot());
     ApTrackDialog(dlg);
     #ifndef XLLAMA_STORE_SKU
@@ -458,6 +472,7 @@ winrt::fire_and_forget MainPageController::ShowSettings() {
     #endif
 
     auto result = co_await dlg.ShowAsync();
+    #ifdef XLLAMA_STORE_SKU
     if (result == winrt::Windows::UI::Xaml::Controls::ContentDialogResult::Secondary) {
         // In-process train (#116); does not require Save of other settings. The
         // sample choice is the exception: the run must use what the dialog showed,
@@ -469,6 +484,7 @@ winrt::fire_and_forget MainPageController::ShowSettings() {
         self->StartPersonalizeTrain();
         co_return;
     }
+    #endif
     if (result != winrt::Windows::UI::Xaml::Controls::ContentDialogResult::Primary)
         co_return;
 
@@ -476,19 +492,23 @@ winrt::fire_and_forget MainPageController::ShowSettings() {
     // no silent rewrite when the model role changes (that was string-equality
     // magic and fought the Settings field). API empty-system fill still uses
     // role → kCodingSystemPrompt (routing_policy / chat_prompt).
+    #ifdef XLLAMA_STORE_SKU
     self->m_system_prompt = ::xllama::wstring_to_utf8(std::wstring(sysPromptBox.Text().c_str()));
     int mi = modelBox.SelectedIndex();
+    #endif
     self->m_sampling = edit->user; // only what the user chose; the rest is the model's
     // Slider first — model switch may override with a catalogue n_predict
     // (thinking tier 1024). The slider still shows the previous model’s value
     // until Settings is reopened, so a stale read must not clobber the knob.
     self->m_n_predict = static_cast<int>(nPredSlider.Value());
+    #ifdef XLLAMA_STORE_SKU
     if (mi >= 0 && mi < (int)model_keys.size()) {
         std::wstring new_model = model_keys[mi];
         self->SelectModel(new_model);
     }
-    self->m_kv_reuse = kvToggle.IsOn();
     self->m_train_lan_samples = lanSamplesToggle.IsOn();
+    #endif
+    self->m_kv_reuse = kvToggle.IsOn();
     self->ApplyDebugDashboard(debugToggle.IsOn());
     #ifndef XLLAMA_STORE_SKU
     int selected_api_port = api_port;

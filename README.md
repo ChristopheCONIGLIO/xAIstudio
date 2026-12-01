@@ -1,198 +1,49 @@
-# xllama
+# xAI studio
 
-xllama is a free, MIT-licensed open-source project for running local language models on Xbox Series X|S in Developer Mode. The main way to use it today is an app you sideload onto the console: chat, an OpenAI-compatible API on your local network, and image generation. Inference runs on the console. Once a model is on the console, the app only goes online to download a model you don't have yet. The first launch needs an internet connection.
+**An open-source autonomous AI platform for Xbox.**
 
-[![build-uwp](https://github.com/gianlucamazza/xllama/actions/workflows/build-uwp.yml/badge.svg)](https://github.com/gianlucamazza/xllama/actions/workflows/build-uwp.yml)
-[![build-linux](https://github.com/gianlucamazza/xllama/actions/workflows/build-linux.yml/badge.svg)](https://github.com/gianlucamazza/xllama/actions/workflows/build-linux.yml)
-[![CodeQL](https://github.com/gianlucamazza/xllama/actions/workflows/codeql.yml/badge.svg)](https://github.com/gianlucamazza/xllama/actions/workflows/codeql.yml)
-[![Release](https://img.shields.io/github/v/release/gianlucamazza/xllama?filter=v*&label=release)](https://github.com/gianlucamazza/xllama/releases/latest)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-<!-- XLLAMA_DOI_START -->
+Turn your Xbox into a local AI server. Chat with language models, generate images, and build visual AI workflows from any browser on your home network.
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.22118437.svg)](https://doi.org/10.5281/zenodo.22118437)
-<!-- XLLAMA_DOI_END -->
-
-Supported on Series S and Series X. The project's own figures are measured on a Series S; the Series X figures below were measured by Joshua Henne (Eidon Labs Inc.), xllama contributor, and are labelled as such ([details](docs/positioning.md#series-x)).
-On a Series S, the default model LFM2.5-350M generates text at **98.3 tok/s** (decode speed, llama.cpp on CPU, 6 threads, median of 3 runs; [benchmarks](docs/benchmarks.md)).
-
-On a Series X, measured by Joshua Henne (Eidon Labs Inc.), xllama contributor (xllama 1.7.0.1495, [discussion #434](https://github.com/gianlucamazza/xllama/discussions/434); raw runs in [`series-x-end-to-end-2026-11-13.csv`](bench/results/series-x-end-to-end-2026-11-13.csv)), not by the project:
-
-- LFM2.5-350M, about **95.7 tok/s** over the local-network API end to end, averaged over ten 1024-token generations, after the app was set as a Game. Before that change, batches averaged about 35.4 to 38.8 tok/s.
-- LFM2.5-1.2B-Instruct (QAD Q4_0, CPU forced), about **37.1 tok/s** over the local-network API end to end, the average of three runs.
-
-xllama is an independent project, not affiliated with or endorsed by Microsoft.
-
-xllama is MIT-licensed, so a studio could reuse its inference code in its own game. That path isn't built or tested: today xllama runs on the console as a Developer Mode app.
-
-## Before you sideload
-
-- **Developer Mode only.** You activate it with your own Partner Center developer account and accept Microsoft's [Developer Mode terms](https://learn.microsoft.com/en-us/legal/windows/agreements/xbox-one-developer-mode-activation). To play retail games or use retail apps, switch the console back to Retail Mode.
-- **Sideload only from this repository's [Releases](https://github.com/gianlucamazza/xllama/releases)** and check the SHA-256. The package is signed with a test certificate.
-- **The LAN API is off by default and has no authentication.** Turn it on only on a network you trust.
-- **Models come from third parties,** each under its own licence, and are downloaded separately.
-- Full notes: [docs/before-you-sideload.md](docs/before-you-sideload.md).
-
-## Quick start
-
-You only need a terminal for the checksum step ([full guide](docs/install-release.md)). Read [before you sideload](docs/before-you-sideload.md) first.
-
-1. Activate **Developer Mode** with Microsoft's [Xbox Dev Mode](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation) app from the Microsoft Store and your own Partner Center app developer account. **Xbox Dev Mode** is the Store app; **Developer Mode** is the console mode you switch into. After the switch, the console opens **Dev Home**.
-2. In Dev Home, open the **Home** tab → **Remote Access** → **Remote Access Settings**, enable **Xbox Device Portal**, set a username and password under **Authentication**, then open the URL listed under **Remote Access** in a browser (it has the form `https://<console-ip>:11443`). Accept the console's self-signed TLS certificate on first visit.
-3. From the [latest app release](https://github.com/gianlucamazza/xllama/releases/latest), download `SHA256SUMS` and every file it names, into the same folder. On v1.12.0.0 that is `xllama_1.12.0.2849_x64.msix`, `xllama_1.12.0.2849_x64.msix.spdx.json`, `xllama-test.cer`, `Microsoft.VCLibs.x64.14.00.appx` and `release-validation.json`. Later tags may add or rename files; trust the `SHA256SUMS` on the release you open.
-4. Verify them: `sha256sum -c SHA256SUMS` (macOS: `shasum -a 256 -c SHA256SUMS`). Every line must print `OK`. If a named file is missing, the check fails.
-5. In Device Portal → **My games & apps**, add the verified MSIX and, when the dialog asks, `Microsoft.VCLibs.x64.14.00.appx` as its framework dependency. Offer `xllama-test.cer` if the dialog has a certificate field (see the full guide if the package is refused as untrusted).
-6. Launch xllama from Dev Home. On first launch a **Before you start** dialog appears; after you accept it, the app downloads the default chat model LFM2.5-350M (~219 MB). The package contains no model. After sideload, check **App type** on the tile (View details); the published speed figures assume **Game**. When you finish, return to Dev Home.
-
-> The browser steps follow Microsoft's documentation but have not yet been walked end to end on a console. If something doesn't match, [open an issue](https://github.com/gianlucamazza/xllama/issues).
-
-**Command line:** `./scripts/deploy.sh` path in [docs/install-release.md](docs/install-release.md#install-from-the-command-line) · **Build from source:** [docs/crossbuild-console.md](docs/crossbuild-console.md) · **Linux CLI:** `git submodule update --init --recursive && ./scripts/apply-llama-patches.sh && cmake --preset linux-release && cmake --build build/linux-release -j`, then `./build/linux-release/bin/xllama-cli -m <model.gguf> -p "hi"` (`--help` lists the options)
-
-## Demo
-
-https://github.com/user-attachments/assets/9494a6a2-f14e-4229-afa4-ff5faf51ba67
-
-Series S, Developer Mode; not a speed claim. Recorded on v1.5.6: the current release's app and model list differ, see [using the app](docs/using-the-app.md). Provenance: [`xllama-demo-v1.5.6.mp4`](docs/screenshots/xllama-demo-v1.5.6.mp4) and [capture notes](docs/screenshots/README.md).
+No external inference service is required. The console hosts the interface, runs the models, executes workflows and stores the results. The browser is only the control surface.
 
 ## What you can do
 
-- **Chat** — multi-turn pad UI with the default LFM2.5-350M model, plus other [catalogue models](docs/model-matrix.md) you download ([which one to choose](docs/using-the-app.md#model-tiers-chat-coding-thinking)).
-- **LAN API** — OpenAI-compatible and native Ollama chat (`/api/chat`, `/api/generate`, `/api/ps`) on your local network, with per-request reasoning control, embeddings, image generation, and a catalogue you can list and download from (`/api/catalog`, `/api/pull`). A `tools` schema gets tool-call proposals back; xllama does not run them. **Off by default and has no authentication.** See [docs/api-endpoint.md](docs/api-endpoint.md).
-- **Image generation** — SD-Turbo on the console. **Powered by Stability AI.**
-- **Benchmarks** — headless tok/s and platform probes on the console. See [bench/README.md](bench/README.md).
-- **Experimental fine-tuning** — on-device last-block fine-tune, host PEFT on a workstation, and serving a merged GGUF. The in-app _Train on my feedback_ flow is not yet walked end to end on a console.
+| Workspace | Purpose |
+| --- | --- |
+| **Conversation** | Chat with installed language models, stream responses and manage your history. |
+| **Image** | Generate images locally with SD-Turbo, with optional quality and seed settings. |
+| **Workflow** | Connect text and image generation blocks on a visual canvas, then run or repeat the graph. |
+| **Runs** | Inspect workflow calls, outputs and execution details. |
 
-## Models and performance (Series S)
+Import compatible models directly from the web settings. Conversations, images, workflows and execution results are saved on the Xbox. A running workflow does not require the browser to remain open; the Xbox app must stay active.
 
-Headline decode figures from [docs/benchmarks.md](docs/benchmarks.md). Hugging Face collection: [xllama: GGUF models run on Xbox Series S](https://huggingface.co/collections/gianlucamazza/xllama-gguf-models-run-on-xbox-series-s-6aca0b32275cbe99dbf02d89).
+## Install on Xbox
 
-| Model              | Decode tok/s | Backend         | Peak RAM (MiB) |
-| ------------------ | ------------ | --------------- | -------------- |
-| LFM2.5-230M        | 127.0        | llama.cpp CPU   | 234            |
-| LFM2.5-350M        | 98.3         | llama.cpp CPU   | 311            |
-| LFM2.5-1.2B        | 74.4         | llama.cpp d3d12 | 861            |
-| Qwen2.5-Coder-1.5B | 26.1         | llama.cpp CPU   | 1176           |
-| LFM2-2.6B          | 18.1         | llama.cpp CPU   | 1629           |
+Requires an Xbox Series console in **Developer Mode**, a computer or phone on the same local network, and internet access for the initial model downloads. Development has been tested on Xbox Series X; this fork has not been independently validated on Series S.
 
-Series S, Developer Mode, median of 3 runs on the v1.12.0 release package ([run notes](bench/results/2026-11-30-v1120-remeasure/README.md)). LFM2.5-1.2B is the default GPU model on llama.cpp d3d12. The run notes do not state whether the app was designated as a Game.
+1. Activate [Xbox Developer Mode](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation).
+2. Get the xAI studio package from this repository's [Releases](https://github.com/ChristopheCONIGLIO/xAIstudio/releases), when available, or a successful [UWP build](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/workflows/build-uwp.yml). Select the **Unified** package.
+3. In Xbox Dev Home, enable Xbox Device Portal and open its HTTPS address in your browser.
+4. Extract the build archive and install the MSIX with the supplied Visual C++ dependency and test certificate as required. Verify the supplied SHA-256 checksums before installing.
+5. Launch **xAI studio** on the console. On first launch, wait for the required text and image models to finish downloading.
+6. Open the HTTP address shown on the Xbox, normally `http://<xbox-ip>:11434`, on a device connected to the same network.
 
-## LAN API
+[Installation guide](docs/install-release.md) · [Using xAI studio](docs/using-the-app.md)
 
-**Off by default and has no authentication.** Turn it on only on a network you trust. Protocol: [docs/api-endpoint.md](docs/api-endpoint.md).
+**Security:** the local API starts automatically and does not require authentication. Use only a trusted LAN; do not expose the port to the internet.
 
-Turn it on in **Settings → LAN API** (default port 11434); the panel on the main screen shows the base URL. The endpoint answers only while xllama is in the foreground on the console ([why](docs/api-endpoint.md#enabling-and-controlling-it)).
+## Project status
 
-```bash
-curl -s http://<console-ip>:11434/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"lfm25-350m","messages":[{"role":"user","content":"hi"}]}'
-```
+Early Developer Mode project. The first embedded web studio has been exercised on Xbox Series X; the latest interface revisions remain subject to a fresh console build and test. Models run one task at a time; speed and compatibility depend on the selected model and console resources.
 
-Each chat model carries its own sampling defaults (listed per model in `/v1/models`), so a request sets only what it wants to change, for that request only. The layers and an example are in [Discovery](docs/api-endpoint.md#discovery-health-and-v1models).
+## Credits & licence
 
-## How it works
+xAI studio is developed and maintained by [ChristopheCONIGLIO](https://github.com/ChristopheCONIGLIO).
 
-Shared C++17 core, WinRT-free and host-testable, with two front ends (Linux CLI and the UWP app).
-Two runtimes, dispatched per model: GGUF through llama.cpp, on the CPU or on xllama's own `d3d12` GPU backend ([GGUF GPU decode](docs/gguf-gpu-decode.md)); ONNX models through ONNX Runtime GenAI, on DirectML or the CPU.
-One resident session in the process — two models do not fit the console budget.
-UWP/AppContainer limits apply (no mmap, no dlopen, no registry, no arbitrary paths); measured ceilings live in the constraints doc.
+**Powered by [xllama](https://github.com/gianlucamazza/xllama)**, the open-source Xbox inference engine created by Gianluca Mazza and its contributors. xAI studio builds on that substantial work and adds a console-hosted AI workspace, an autonomous workflow runner and persistent browser-accessible histories.
 
-[Architecture](docs/architecture.md) · [Design decisions](docs/design-decisions.md) · [UWP constraints](docs/uwp-constraints.md) · [Reuse in a game](docs/reuse-in-a-game.md)
+The original MIT copyright notice and third-party notices are retained. See [LICENSE](LICENSE), [NOTICE](NOTICE), [model and runtime licences](LICENSES/) and [contributors](CONTRIBUTORS.md).
 
-## Documentation
+Independent project; not affiliated with or endorsed by Microsoft or Xbox.
 
-| Group    | Topic                | Docs                                                                  |
-| -------- | -------------------- | --------------------------------------------------------------------- |
-| Use      | Sideload a release   | [install-release.md](docs/install-release.md)                         |
-| Use      | Before you sideload  | [before-you-sideload.md](docs/before-you-sideload.md)                 |
-| Use      | Using the app        | [using-the-app.md](docs/using-the-app.md)                             |
-| Use      | LAN API              | [api-endpoint.md](docs/api-endpoint.md)                               |
-| Use      | Choose a model       | [model tiers](docs/using-the-app.md#model-tiers-chat-coding-thinking) |
-| Use      | Model catalogue      | [model-matrix.md](docs/model-matrix.md)                               |
-| Use      | Privacy and security | [privacy.md](docs/privacy.md) · [SECURITY.md](SECURITY.md)            |
-| Use      | Release notes        | [v1.12.0](docs/releases/v1.12.0.md) · [CHANGELOG.md](CHANGELOG.md)    |
-| Build    | Architecture         | [architecture.md](docs/architecture.md)                               |
-| Build    | Build from source    | [crossbuild-console.md](docs/crossbuild-console.md)                   |
-| Build    | Platform limits      | [uwp-constraints.md](docs/uwp-constraints.md)                         |
-| Research | Benchmarks           | [benchmarks.md](docs/benchmarks.md)                                   |
-| Research | Positioning          | [positioning.md](docs/positioning.md)                                 |
-| Research | Roadmap              | [ROADMAP.md](ROADMAP.md)                                              |
-| Research | Reuse in a game      | [reuse-in-a-game.md](docs/reuse-in-a-game.md)                         |
-| Research | Research package     | [paper/](paper/) · [technical-report.md](docs/technical-report.md)    |
-
-Index: [docs/README.md](docs/README.md)
-
-## Upstream contributions
-
-Running xllama on an Xbox Series S in Developer Mode surfaced problems in the
-open-source ONNX Runtime projects. These are the pull requests Gianluca Mazza
-opened against them. Both repositories have returned 404 since about
-17 November 2026 ([#646](https://github.com/gianlucamazza/xllama/issues/646)),
-so the links below do not open and each status is the one GitHub showed
-before that date:
-
-| Project           | Pull request                                                      | What it does                                                                                      | Status              |
-| ----------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------- |
-| onnxruntime-genai | [#2280](https://github.com/microsoft/onnxruntime-genai/pull/2280) | Falls back to the system D3D12 runtime when the Agility SDK device factory cannot create a device | Merged, 13 Jul 2026 |
-| onnxruntime-genai | [#2300](https://github.com/microsoft/onnxruntime-genai/pull/2300) | Lets a model opt out of DirectML graph capture through a provider option                          | Merged, 20 Jul 2026 |
-| onnxruntime-genai | [#2316](https://github.com/microsoft/onnxruntime-genai/pull/2316) | Adds tests and documentation for the #2300 opt-out                                                | Open                |
-| onnxruntime       | [#29732](https://github.com/microsoft/onnxruntime/pull/29732)     | Reduces the Windows `ReadFileIntoBuffer` chunk size to 16 MB (AppContainer error 1450)            | Open                |
-
-xllama ships builds of these libraries with its own patches until an official
-package includes the fixes it needs; see [License](#license) and
-[`patches/`](patches/README.md). Closed upstream issues are listed in
-[docs/upstream.md](docs/upstream.md).
-
-## Contributing
-
-UWP packaging, compact models, benchmark methodology, and non-Windows
-developer documentation are the usual places to help. See
-[CONTRIBUTING.md](CONTRIBUTING.md).
-
-## Support
-
-[![Sponsor](https://img.shields.io/badge/Sponsor-%E2%9D%A4-db61a2?logo=github)](https://github.com/sponsors/gianlucamazza)
-
-xllama is free and MIT-licensed. If it's useful to you, you can support its
-development on [GitHub Sponsors](https://github.com/sponsors/gianlucamazza) —
-funds go to development time, Xbox Developer Mode costs, and model/storage budgets
-for testing.
-
-## Citation
-
-The versioned research report is archived on Zenodo. The concept DOI
-10.5281/zenodo.22118437 always resolves to the latest version; to cite 1.0.6 specifically:
-
-```bibtex
-@software{xllama_research_1_0,
-  author  = {Mazza, Gianluca},
-  title   = {Consumer Game Consoles as Local AI Compute},
-  version = {1.0.6},
-  doi     = {10.5281/zenodo.22119126},
-  url     = {https://github.com/gianlucamazza/xllama}
-}
-```
-
-The DOI badge and version DOI are synchronized from `release.toml`.
-
-## Acknowledgements, licence and trademarks
-
-- [`llama.cpp`](https://github.com/ggml-org/llama.cpp) — Georgi Gerganov
-- [ONNX Runtime GenAI](https://github.com/microsoft/onnxruntime-genai) — Microsoft
-- The Xbox Developer Mode community
-- Andrei David's `llama2.c` port to Xbox 360
-
-<a id="license"></a>
-
-xllama is MIT-licensed; see [LICENSE](LICENSE). The `llama.cpp` submodule is
-under MIT and xllama applies its own UWP patches to it at build time
-([`patches/`](patches/README.md)).
-
-The `onnxruntime.dll` and `onnxruntime-genai.dll` that xllama ships are
-patched by xllama and are not official builds. They are built from the
-open-source ONNX Runtime (1.24.4) and ONNX Runtime GenAI (0.14.1) sources with
-the patches in [`patches/`](patches/README.md), and pinned by SHA-256 in
-[`vendor/`](vendor/). Both projects are under the MIT License, Copyright (c)
-Microsoft Corporation. Their licence texts and third-party notices are in
-[LICENSES/](LICENSES/) and [NOTICE](NOTICE).
-
-xllama is an independent open-source project by Gianluca Mazza. It is not affiliated with, endorsed, sponsored or approved by Microsoft. Xbox, Xbox Series S and Xbox Series X are trademarks of the Microsoft group of companies. Llama is a trademark of Meta; xllama is not affiliated with Meta or with the Ollama project. Other product names are trademarks of their respective owners and are used only to describe compatibility.
+[Documentation](docs/README.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
