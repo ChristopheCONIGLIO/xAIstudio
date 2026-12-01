@@ -405,14 +405,9 @@ void App::OnLaunched(LaunchActivatedEventArgs const&) {
             }
         }
 
-        // LAN HTTP endpoint (OpenAI-compat), opt-in and default OFF: started
-        // only when LocalState\api.flag exists. The flag is NOT consumed — the
-        // server is persistent and coexists with the live XAML chat UI, unlike
-        // the headless bench/diffuse flags. Runs on a detached MTA thread; the
-        // Settings UI may later stop or rebind the listener. See api-server.cpp.
-        const bool start_persisted_api = !flag_path_if_present(L"api.flag").empty();
-        if (start_persisted_api) {
-            log_write("[xllama] api.flag detected -> starting LAN HTTP endpoint\n");
+        // xAIstudio is a LAN appliance: start the endpoint on every normal launch.
+        {
+            log_write("[xAIstudio] starting LAN HTTP endpoint\n");
             auto controller = m_controller;
             std::thread([controller] {
                 winrt::init_apartment(); // MTA: WinRT sockets + ApplicationData
@@ -422,8 +417,6 @@ void App::OnLaunched(LaunchActivatedEventArgs const&) {
                 if (controller)
                     controller->StartAutopilotIfRequested();
             }).detach();
-        } else if (m_controller) {
-            m_controller->StartAutopilotIfRequested();
         }
     #else
         if (m_controller)

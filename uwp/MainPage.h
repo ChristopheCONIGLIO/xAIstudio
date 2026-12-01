@@ -69,6 +69,21 @@ class MainPageController : public std::enable_shared_from_this<MainPageControlle
     void ApTrackDialog(winrt::Windows::UI::Xaml::Controls::ContentDialog const& dlg);
     bool ApWaitAtomic(std::atomic<bool>& flag, bool want, std::chrono::seconds timeout);
     void BuildUI();
+    #ifndef XLLAMA_STORE_SKU
+    void BuildStudioUI();
+    winrt::fire_and_forget PrepareStudioModels();
+    void RefreshStudioStatus();
+    winrt::Windows::UI::Xaml::Controls::TextBlock m_studioStatus{nullptr};
+    winrt::Windows::UI::Xaml::Controls::TextBlock m_studioUrl{nullptr};
+    winrt::Windows::UI::Xaml::Controls::TextBlock m_studioDetail{nullptr};
+    winrt::Windows::UI::Xaml::Controls::ProgressBar m_studioProgress{nullptr};
+    winrt::Windows::UI::Xaml::Controls::Button m_studioOptions{nullptr};
+    winrt::Windows::UI::Xaml::Controls::Button m_studioRetry{nullptr};
+    bool m_studioPreparing = false;
+    bool m_studioPrepared = false;
+    int m_studioPercent = 0;
+    std::wstring m_studioError;
+    #endif
     void LoadModelName();
     bool SelectModel(const std::wstring& name);
     winrt::fire_and_forget EnsureModelAsync();

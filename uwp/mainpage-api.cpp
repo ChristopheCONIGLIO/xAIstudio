@@ -77,7 +77,47 @@ void MainPageController::StartApiPanel() {
     RefreshApiPanel();
 }
 
+void MainPageController::RefreshStudioStatus() {
+    if (!m_studioStatus)
+        return;
+    using winrt::Windows::UI::Xaml::Media::SolidColorBrush;
+    const auto server = ::xllama::api::server_status();
+    const int port = server.port > 0 ? server.port :
+        ::xllama::api::configured_api_port(::xllama::read_local_text("api-port.txt"));
+    m_studioUrl.Text(L"http://" +
+        (m_lan_ip.empty() ? std::wstring(L"<console IP>") : m_lan_ip) +
+        L":" + std::to_wstring(port));
+    const bool downloading = m_studioPreparing;
+    const bool failed = !m_studioError.empty() ||
+        (!downloading && server.state == ::xllama::api::ServerState::Error);
+    const bool stopped = m_studioPrepared && server.state == ::xllama::api::ServerState::Stopped;
+    m_studioProgress.Visibility(downloading ? Visibility::Visible : Visibility::Collapsed);
+    m_studioProgress.Value(m_studioPercent);
+    m_studioStatus.Foreground(failed ? SolidColorBrush({255, 171, 45, 37}) :
+                                       SolidColorBrush({255, 16, 124, 16}));
+    std::wstring detail;
+    if (downloading) {
+        m_studioStatus.Text(L"Downloading models... (" + std::to_wstring(m_studioPercent) + L"%)");
+    } else if (!m_studioError.empty()) {
+        m_studioStatus.Text(L"Model download failed");
+        detail = m_studioError;
+    } else if (server.state == ::xllama::api::ServerState::Error) {
+        m_studioStatus.Text(L"Server unavailable");
+        detail = ::xllama::utf8_to_wstring(server.message);
+    } else if (m_studioPrepared && server.state == ::xllama::api::ServerState::Running &&
+               !m_lan_ip.empty()) {
+        m_studioStatus.Text(L"Ready");
+    } else {
+        m_studioStatus.Text(stopped ? L"Server stopped" : L"Starting server...");
+    }
+    m_studioDetail.Text(detail);
+    m_studioDetail.Visibility(detail.empty() ? Visibility::Collapsed : Visibility::Visible);
+    m_studioRetry.Visibility((failed || stopped) && !downloading ?
+        Visibility::Visible : Visibility::Collapsed);
+}
+
 void MainPageController::RefreshApiPanel() {
+    RefreshStudioStatus();
     namespace Media = winrt::Windows::UI::Xaml::Media;
     const auto server = ::xllama::api::server_status();
     if (server.state == ::xllama::api::ServerState::Stopped) {

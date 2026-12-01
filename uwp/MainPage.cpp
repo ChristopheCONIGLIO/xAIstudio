@@ -288,7 +288,215 @@ void MainPageController::BuildUI() {
 
     // Dark theme fallback on desktop (Xbox inherits from Application)
     m_root.RequestedTheme(ElementTheme::Dark);
+    #ifndef XLLAMA_STORE_SKU
+    BuildStudioUI();
+    #endif
 }
+
+
+#ifndef XLLAMA_STORE_SKU
+void MainPageController::BuildStudioUI() {
+    using winrt::Windows::UI::Xaml::Media::SolidColorBrush;
+    const auto green = SolidColorBrush({255, 16, 124, 16});
+    const auto ink = SolidColorBrush({255, 24, 37, 26});
+    const auto muted = SolidColorBrush({255, 84, 105, 88});
+    const auto paper = SolidColorBrush({255, 241, 248, 240});
+    m_root.RequestedTheme(ElementTheme::Light);
+    m_root.Background(paper);
+    Grid screen;
+    screen.Margin(ThicknessHelper::FromLengths(48, 27, 48, 27));
+    auto line = [&](const wchar_t* value, double size, SolidColorBrush const& color) {
+        TextBlock block;
+        block.Text(value);
+        block.FontSize(size);
+        block.Foreground(color);
+        block.TextAlignment(TextAlignment::Center);
+        block.HorizontalAlignment(HorizontalAlignment::Center);
+        block.TextWrapping(TextWrapping::Wrap);
+        return block;
+    };
+
+    StackPanel content;
+    content.HorizontalAlignment(HorizontalAlignment::Center);
+    content.VerticalAlignment(VerticalAlignment::Center);
+    content.MaxWidth(840);
+    StackPanel brand;
+    brand.Orientation(Orientation::Horizontal);
+    brand.HorizontalAlignment(HorizontalAlignment::Center);
+    brand.Margin(ThicknessHelper::FromLengths(0, 0, 0, 20));
+
+    Border logo;
+    logo.Width(56);
+    logo.Height(56);
+    logo.CornerRadius(winrt::Windows::UI::Xaml::CornerRadius{18, 18, 18, 18});
+    logo.Background(green);
+    logo.Margin(ThicknessHelper::FromLengths(0, 0, 15, 0));
+    auto mark = line(L"X", 36, SolidColorBrush({255, 255, 255, 255}));
+    mark.FontWeight(FontWeights::Bold());
+    mark.VerticalAlignment(VerticalAlignment::Center);
+    logo.Child(mark);
+    brand.Children().Append(logo);
+    auto title = line(L"xAIstudio", 45, ink);
+    title.FontWeight(FontWeights::Bold());
+    title.VerticalAlignment(VerticalAlignment::Center);
+    brand.Children().Append(title);
+    content.Children().Append(brand);
+
+    m_studioStatus = line(L"Downloading models... (0%)", 20, green);
+    m_studioStatus.FontWeight(FontWeights::SemiBold());
+    content.Children().Append(m_studioStatus);
+
+    m_studioProgress = ProgressBar();
+    m_studioProgress.Width(280);
+    m_studioProgress.Height(6);
+    m_studioProgress.Minimum(0);
+    m_studioProgress.Maximum(100);
+    m_studioProgress.Foreground(green);
+    m_studioProgress.HorizontalAlignment(HorizontalAlignment::Center);
+    m_studioProgress.Margin(ThicknessHelper::FromLengths(0, 10, 0, 0));
+    content.Children().Append(m_studioProgress);
+
+    auto instruction = line(L"To connect, go to this URL", 19, muted);
+    instruction.Margin(ThicknessHelper::FromLengths(0, 34, 0, 8));
+    content.Children().Append(instruction);
+    m_studioUrl = line(L"http://<console IP>:11434", 34, ink);
+    m_studioUrl.FontWeight(FontWeights::SemiBold());
+    content.Children().Append(m_studioUrl);
+
+    m_studioDetail = line(L"", 15, muted);
+    m_studioDetail.MaxWidth(680);
+    m_studioDetail.Margin(ThicknessHelper::FromLengths(0, 8, 0, 0));
+    m_studioDetail.Visibility(Visibility::Collapsed);
+    content.Children().Append(m_studioDetail);
+
+    StackPanel actions;
+    actions.Orientation(Orientation::Horizontal);
+    actions.HorizontalAlignment(HorizontalAlignment::Center);
+    actions.Margin(ThicknessHelper::FromLengths(0, 30, 0, 0));
+    m_studioOptions = Button();
+    m_studioOptions.Content(box_value(L"Options"));
+    m_studioOptions.FontSize(18);
+    m_studioOptions.MinWidth(150);
+    m_studioOptions.MinHeight(44);
+    m_studioOptions.Background(green);
+    m_studioOptions.Foreground(SolidColorBrush({255, 255, 255, 255}));
+    m_studioOptions.IsEnabled(false);
+    actions.Children().Append(m_studioOptions);
+
+    m_studioRetry = Button();
+    m_studioRetry.Content(box_value(L"Retry"));
+    m_studioRetry.MinHeight(44);
+    m_studioRetry.Margin(ThicknessHelper::FromLengths(12, 0, 0, 0));
+    m_studioRetry.Visibility(Visibility::Collapsed);
+    actions.Children().Append(m_studioRetry);
+    content.Children().Append(actions);
+    screen.Children().Append(content);
+
+    auto github = line(L"github.com/ChristopheCONIGLIO/xAIstudio", 13, muted);
+    github.HorizontalAlignment(HorizontalAlignment::Right);
+    github.VerticalAlignment(VerticalAlignment::Bottom);
+    github.TextAlignment(TextAlignment::Right);
+    screen.Children().Append(github);
+    m_root.Content(screen);
+}
+
+winrt::fire_and_forget MainPageController::PrepareStudioModels() {
+    auto self = shared_from_this();
+    if (m_studioPreparing)
+        co_return;
+    m_studioPreparing = true;
+    m_studioPrepared = false;
+    m_studioError.clear();
+    m_studioPercent = 0;
+    m_studioOptions.IsEnabled(false);
+    auto dispatcher = m_root.Dispatcher();
+    RefreshStudioStatus();
+    const auto chat = m_model_filename.empty() ? DefaultChatModelId() : m_model_filename;
+    std::wstring error;
+    try {
+        co_await winrt::resume_background();
+        const auto catalogue = ::xllama::LoadModelManifest();
+        const auto local = ApplicationData::Current().LocalFolder();
+        const std::wstring root = std::wstring(local.Path().c_str()) + L"\\models\\";
+        const std::wstring image = ::xllama::utf8_to_wstring(::xllama::diffusion::kDiffusionModel);
+        struct Job {
+            std::wstring id;
+            const ::xllama::ManifestEntry* entry;
+            uint64_t bytes;
+        };
+        std::vector<Job> jobs;
+        uint64_t total = 0;
+        for (const auto& id : std::vector<std::wstring>{chat, image}) {
+            const auto* entry = ::xllama::FindManifestEntry(catalogue, id);
+            uint64_t bytes = 0;
+            if (entry)
+                for (const auto& f : entry->files)
+                    bytes += f.approx_bytes;
+            jobs.push_back({id, entry, bytes});
+            total += bytes;
+        }
+
+        uint64_t completed = 0;
+        for (const auto& job : jobs) {
+            co_await winrt::resume_background();
+            const auto dir = root + job.id;
+            std::vector<std::wstring> expected;
+            if (job.entry)
+                for (const auto& f : job.entry->files)
+                    expected.push_back(f.filename);
+            const bool available = ::xllama::IsModelProvisioned(job.id, expected);
+            const bool complete = ModelDownloader::IsComplete(dir);
+            if (!available || (job.entry && !complete)) {
+                if (!job.entry || job.entry->hf_base_url.empty() || job.entry->files.empty()) {
+                    error = L"Model unavailable: " + job.id;
+                    break;
+                }
+                auto ok = std::make_shared<bool>(false);
+                auto reason = std::make_shared<std::wstring>();
+                co_await ModelDownloader::DownloadAsync(
+                    job.entry->hf_base_url, dir, job.entry->files, dispatcher,
+                    [self, completed, total, bytes = job.bytes](uint64_t done, uint64_t) {
+                        if (total)
+                            self->m_studioPercent = static_cast<int>(
+                                (completed + std::min(done, bytes)) * 100 / total);
+                        self->RefreshStudioStatus();
+                    },
+                    [ok, reason](bool success, std::wstring message) {
+                        *ok = success;
+                        *reason = std::move(message);
+                    });
+                if (!*ok) {
+                    error = job.id + L": " + *reason;
+                    break;
+                }
+            }
+            completed += job.bytes;
+            co_await winrt::resume_foreground(dispatcher);
+            m_studioPercent = total ? static_cast<int>(completed * 100 / total) : 100;
+            RefreshStudioStatus();
+        }
+    } catch (winrt::hresult_error const& e) {
+        error = std::wstring(e.message().c_str());
+    } catch (const std::exception& e) {
+        error = ::xllama::utf8_to_wstring(e.what());
+    } catch (...) {
+        error = L"Unexpected model setup error";
+    }
+
+    co_await winrt::resume_foreground(dispatcher);
+    m_studioPreparing = false;
+    m_studioError = std::move(error);
+    m_studioPrepared = m_studioError.empty();
+    m_studioOptions.IsEnabled(true);
+    RefreshStudioStatus();
+    if (m_studioPrepared) {
+        EnsureModelAsync();
+        m_studioOptions.Focus(FocusState::Programmatic);
+    } else {
+        m_studioRetry.Focus(FocusState::Programmatic);
+    }
+}
+#endif
 
 // ---------------------------------------------------------------------------
 // Constructor
@@ -406,8 +614,23 @@ void MainPageController::Init() {
             }
         });
 
-    // Start with focus on Run button
+    #ifndef XLLAMA_STORE_SKU
+    m_studioOptions.Click([self](IInspectable const&, RoutedEventArgs const&) {
+        if (auto s = self.lock())
+            s->ShowSettings();
+    });
+    m_studioRetry.Click([self](IInspectable const&, RoutedEventArgs const&) {
+        if (auto s = self.lock()) {
+            if (!s->m_studioPrepared)
+                s->PrepareStudioModels();
+            else
+                s->ApplyApiSettings(true, ::xllama::api::configured_api_port(
+                    ::xllama::read_local_text("api-port.txt")));
+        }
+    });
+    #else
     m_runButton.Focus(FocusState::Programmatic);
+    #endif
 
     // Init chat history and settings
     {
@@ -420,11 +643,13 @@ void MainPageController::Init() {
     LoadSettings();
     ApplyDebugDashboard(m_debug_dashboard, /*persist_flag=*/false);
 
-    EnsureModelAsync();
-    ShowDisclaimerIfNeeded();
     #ifndef XLLAMA_STORE_SKU
+    PrepareStudioModels();
     StartApiPanel();
+    #else
+    EnsureModelAsync();
     #endif
+    ShowDisclaimerIfNeeded();
 }
 
 // ---------------------------------------------------------------------------
@@ -574,11 +799,20 @@ winrt::fire_and_forget MainPageController::ShowDisclaimerIfNeeded() {
 
     winrt::Windows::UI::Xaml::Controls::TextBlock body;
     body.TextWrapping(winrt::Windows::UI::Xaml::TextWrapping::Wrap);
+    #ifndef XLLAMA_STORE_SKU
+    body.Text(L"xAIstudio automatically downloads text and image models and starts "
+              L"an unauthenticated API on your local network. Use only a trusted "
+              L"network and do not forward its port to the internet. Inference "
+              L"runs on this device. Generated outputs may be inaccurate or inappropriate. "
+              L"SD-Turbo image generation is powered by Stability AI. "
+              L"This project is not affiliated with Microsoft.");
+    #else
     body.Text(L"xllama runs language and image models entirely on this device. "
               L"Generated text and images can be inaccurate, biased, or inappropriate. "
               L"Nothing leaves the console except model downloads you start. "
               L"This project is not affiliated with Microsoft. "
               L"Report inappropriate generated content from Settings.");
+    #endif
     body.MaxWidth(520);
 
     winrt::Windows::UI::Xaml::Controls::ContentDialog dlg;

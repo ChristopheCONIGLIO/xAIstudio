@@ -260,7 +260,7 @@ winrt::fire_and_forget MainPageController::ShowSettings() {
     routingBox.SelectedIndex(m_routing >= 0 && m_routing <= 2 ? m_routing : 0);
 
     #ifndef XLLAMA_STORE_SKU
-    const bool api_enabled = std::filesystem::exists(local_wpath(L"api.flag"));
+    const bool api_enabled = true;
     // The port the server binds (api-server.h), not the raw file text.
     const int api_port =
         ::xllama::api::configured_api_port(::xllama::read_local_text("api-port.txt"));
@@ -400,7 +400,6 @@ winrt::fire_and_forget MainPageController::ShowSettings() {
     panel.Children().Append(debugToggle);
     panel.Children().Append(routingBox);
     #ifndef XLLAMA_STORE_SKU
-    panel.Children().Append(apiToggle);
     panel.Children().Append(apiPortBox);
     panel.Children().Append(apiPortError);
     panel.Children().Append(apiStatus);
@@ -420,7 +419,7 @@ winrt::fire_and_forget MainPageController::ShowSettings() {
     sv.VerticalScrollBarVisibility(ScrollBarVisibility::Auto);
 
     winrt::Windows::UI::Xaml::Controls::ContentDialog dlg;
-    dlg.Title(winrt::box_value(L"Settings"));
+    dlg.Title(winrt::box_value(L"Options"));
     dlg.Content(sv);
     dlg.PrimaryButtonText(L"Save");
     dlg.SecondaryButtonText(L"Train on my feedback");
@@ -454,7 +453,7 @@ winrt::fire_and_forget MainPageController::ShowSettings() {
             args.Cancel(true);
             refuse_field(apiPortBox, apiPortError,
                          L"The port must be a whole number from 1025 to 49151, except 11443. "
-                         L"Change it or turn the LAN API off, then Save.");
+                         L"Change it, then Save.");
         });
     #endif
 
@@ -509,7 +508,7 @@ winrt::fire_and_forget MainPageController::ShowSettings() {
     // (m_active_model stays fixed for the conversation in progress).
     self->SaveSettings();
     #ifndef XLLAMA_STORE_SKU
-    self->ApplyApiSettings(apiToggle.IsOn(), selected_api_port);
+    self->ApplyApiSettings(true, selected_api_port);
     #endif
 }
 
