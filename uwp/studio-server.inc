@@ -622,7 +622,7 @@ void st_run_session(JsonObject const& request,std::string const& type) {
         std::lock_guard<std::mutex> lock(g_studio_mutex);
         st_num(g_studio_job,L"elapsed",std::chrono::duration<double>(ChatClock::now()-start).count());
     }
-    if (!g_studio_stop.load()) st_title(session,root,model,st_str(request,L"lang","en"));
+    if (!g_studio_stop.load()) st_title(session,root,model,st_str(request,L"lang",L"en"));
 }
 void st_run_pull(JsonObject const& request) {
     auto name=::xllama::resolve_pull_model_name(st_str(request,L"model"));
