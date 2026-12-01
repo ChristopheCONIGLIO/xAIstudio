@@ -67,3 +67,15 @@ TEST_CASE("http_head_end finds the terminator or reports an incomplete head") {
     CHECK(xllama::http_head_end("GET / HTTP/1.1\r\n\r\nbody") == 18);
     CHECK(xllama::http_head_end("GET / HTTP/1.1\r\n") == std::string::npos);
 }
+
+
+TEST_CASE("studio requests have a distinct same-origin marker") {
+    const auto marked = parse_http_head("POST /studio HTTP/1.1\r\nX-Studio-Request: 1\r\nSec-Fetch-Site: same-origin\r\nContent-Length: 0\r\n\r\n");
+    CHECK(marked.status == 0);
+    CHECK(marked.studio_request);
+    CHECK_FALSE(marked.studio_cross_site);
+    const auto cross = parse_http_head("POST /studio HTTP/1.1\r\nX-Studio-Request: 1\r\nSec-Fetch-Site: cross-site\r\n\r\n");
+    CHECK(cross.studio_request);
+    CHECK(cross.studio_cross_site);
+    CHECK_FALSE(parse_http_head("POST /studio HTTP/1.1\r\nX-Studio-Request: 0\r\n\r\n").studio_request);
+}

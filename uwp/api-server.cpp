@@ -221,7 +221,8 @@ HttpRequest read_request(StreamSocket const& socket) {
     req.path = head.path;
     req.studio_request = head.studio_request && !head.studio_cross_site;
 
-    const auto body_deadline = clock::now() + ::xllama::kHttpBodyDeadline;
+    const auto body_deadline = clock::now() + (req.path == "/studio" && req.studio_request ?
+        std::chrono::seconds(60) : ::xllama::kHttpBodyDeadline);
     while (data.size() - head.body_start < head.content_length) {
         const int64_t got = load(body_deadline);
         if (got < 0)

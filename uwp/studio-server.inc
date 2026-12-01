@@ -204,10 +204,16 @@ void st_phase(std::string_view phase, std::string_view model = {}) {
     std::lock_guard<std::mutex> lock(g_studio_mutex);
     st_set(g_studio_job,L"phase",phase);
     st_set(g_studio_job,L"model",model);
-    g_studio_answer.clear(); g_studio_reasoning.clear();
+    if (phase != "title") {
+        g_studio_answer.clear(); g_studio_reasoning.clear();
+        if (g_studio_job.HasKey(L"firstMs")) g_studio_job.Remove(L"firstMs");
+        st_num(g_studio_job,L"phaseStartedMs",st_epoch_ms());
+    }
 }
 void st_progress(std::string_view content,std::string_view reason) {
     std::lock_guard<std::mutex> lock(g_studio_mutex);
+    if ((!content.empty()||!reason.empty())&&!g_studio_job.HasKey(L"firstMs"))
+        st_num(g_studio_job,L"firstMs",st_epoch_ms()-g_studio_job.GetNamedNumber(L"phaseStartedMs",st_epoch_ms()));
     if (g_studio_answer.size()+content.size()<=320000) g_studio_answer.append(content);
     if (g_studio_reasoning.size()+reason.size()<=320000) g_studio_reasoning.append(reason);
 }
@@ -251,6 +257,10 @@ JsonObject st_chat(JsonObject const& payload, bool progress) {
         const auto body=winrt::to_string(payload.Stringify());
         const auto fields=::xllama::ApiRequestFields::parse(body);
         st_require(fields.ok(),"Invalid chat request");
+        auto typed=fields.type_error();
+        st_require(typed.empty(),typed.c_str());
+        auto context_error=check_context_override(fields);
+        st_require(context_error.empty(),context_error.c_str());
         const auto reasoning=::xllama::decide_reasoning(model,
             ::xllama::read_reasoning_fields(body));
         st_require(reasoning.error.empty(),reasoning.error.c_str());
@@ -450,10 +460,13 @@ JsonObject st_get_session(JsonObject const& root,JsonObject const& request,std::
     }
     session=JsonObject();
     st_set(session,L"id",id); st_set(session,L"type",type);
-    auto title=request.GetNamedString(L"title",L"Conversation");
-    session.Insert(L"title",JsonValue::CreateStringValue(title));
+    auto title=st_str(request,L"title",L"Conversation");
+    st_require(title.size()<=400,"Invalid session title");
+    st_set(session,L"title",title);
     st_bool(session,L"titleGenerated",false);
-    session.Insert(L"firstPrompt",request.GetNamedValue(L"prompt"));
+    auto first=::xllama::utf8_to_wstring(st_str(request,L"prompt"));
+    if (first.size()>600) first.resize(600);
+    st_set(session,L"firstPrompt",::xllama::wstring_to_utf8(first));
     st_num(session,L"created",st_epoch_ms()); st_num(session,L"updated",st_epoch_ms());
     session.Insert(type=="chat"?L"messages":L"images",JsonArray());
     sessions.Append(session);
@@ -508,9 +521,12 @@ void st_run_session(JsonObject const& request,std::string const& type) {
         auto messages=session.GetNamedArray(L"messages");
         messages.Append(st_message("user",prompt)); st_num(session,L"updated",st_epoch_ms());
         st_session_checkpoint(root);
-        auto p=st_text_payload(model,prompt,request.GetNamedNumber(L"temperature",.3));
+        auto temperature=request.GetNamedNumber(L"temperature",.3);
+        st_require(std::isfinite(temperature)&&temperature>=0&&temperature<=2,"Invalid temperature");
+        auto p=st_text_payload(model,prompt,temperature);
         JsonArray context;
         auto system=st_str(request,L"system");
+        st_require(system.size()<=80000,"System prompt too large");
         if (!system.empty()) context.Append(st_message("system",system));
         for (const auto& m:messages) context.Append(m);
         p.Insert(L"messages",context);
@@ -530,7 +546,10 @@ void st_run_session(JsonObject const& request,std::string const& type) {
         }
     } else {
         st_phase("image",::xllama::diffusion::kDiffusionModel);
-        auto steps=request.GetNamedNumber(L"steps",4), seed=request.GetNamedNumber(L"seed",0);
+        auto steps=request.GetNamedNumber(L"steps",4);
+        auto seed=request.HasKey(L"seed")?request.GetNamedNumber(L"seed"):
+            static_cast<double>(winrt::Windows::Security::Cryptography::CryptographicBuffer::GenerateRandomNumber());
+        st_session_checkpoint(root);
         st_require(steps>=1&&steps<=4&&steps==std::floor(steps)&&seed>=0&&seed<=4294967295.0&&seed==std::floor(seed),"Invalid image parameters");
         auto png=st_image(prompt,steps,seed);
         if (!g_studio_stop.load()) {
@@ -613,11 +632,13 @@ void studio_serve_asset(StreamSocket const& socket,std::string const& path) {
 JsonObject st_status_locked() {
     JsonObject out;
     st_bool(out,L"busy",g_studio_busy.load());
+    st_bool(out,L"stopping",g_studio_busy.load()&&g_studio_stop.load());
     st_num(out,L"workflowRevision",static_cast<double>(g_studio_workflow_rev));
     st_num(out,L"sessionRevision",static_cast<double>(g_studio_session_rev));
     if (g_studio_job) {
         auto job=JsonObject::Parse(g_studio_job.Stringify());
-        st_set(job,L"answer",g_studio_answer); st_set(job,L"reasoning",g_studio_reasoning);
+        st_set(job,L"answer",::xllama::wstring_to_utf8(::xllama::utf8_to_wstring(g_studio_answer)));
+        st_set(job,L"reasoning",::xllama::wstring_to_utf8(::xllama::utf8_to_wstring(g_studio_reasoning)));
         out.Insert(L"job",job);
     } else out.Insert(L"job",JsonValue::CreateNullValue());
     return out;
@@ -633,7 +654,24 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req) {
             std::lock_guard<std::mutex> lock(g_studio_mutex);
             st_init_locked();
             if (action=="status") out=st_status_locked();
-            else if (action=="load") {
+            else if (action=="prefs") {
+                auto prefs=st_read("studio-preferences.json");
+                out.Insert(L"data",prefs?prefs:JsonObject());
+            } else if (action=="prefsSave") {
+                auto prefs=st_read("studio-preferences.json");
+                if (!prefs) prefs=JsonObject();
+                auto delta=request.GetNamedObject(L"data");
+                for (const auto& pair:delta) {
+                    auto key=pair.Key();
+                    auto value=winrt::to_string(pair.Value().GetString());
+                    if (key==L"language") st_require(value=="en"||value=="fr","Invalid language");
+                    else if (key==L"chat"||key==L"image") st_require(value.empty()||st_valid_id(value),"Invalid session preference");
+                    else if (key==L"model") st_require(value.size()<=512,"Invalid model preference");
+                    else throw std::runtime_error("Unknown studio preference");
+                    prefs.Insert(key,pair.Value());
+                }
+                st_write("studio-preferences.json",prefs,8192);
+            } else if (action=="load") {
                 auto lib=st_read("studio-workflows.json");
                 if (lib) out.Insert(L"data",lib); else out.Insert(L"data",JsonValue::CreateNullValue());
             } else if (action=="save") {
