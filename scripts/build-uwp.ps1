@@ -88,9 +88,9 @@ if (-not $cert) {
     Write-Host "Generating self-signed test certificate ..."
     $cert = New-SelfSignedCertificate `
         -Type Custom `
-        -Subject "CN=xllama-dev" `
+        -Subject "CN=xAIstudio-dev" `
         -KeyUsage DigitalSignature `
-        -FriendlyName "xllama test cert" `
+        -FriendlyName "xAIstudio test cert" `
         -CertStoreLocation "Cert:\CurrentUser\My" `
         -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
 
