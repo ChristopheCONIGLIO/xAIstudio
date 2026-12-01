@@ -765,6 +765,31 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req) {
                 st_num(out,L"workflowRevision",static_cast<double>(g_studio_workflow_rev));
             } else if (action=="sessions") {
                 out.Insert(L"data",st_sessions().GetNamedArray(L"sessions"));
+            } else if (action=="sessionEdit") {
+                st_require(!g_studio_busy.load(),"Studio is running");
+                auto id=st_str(request,L"sessionId");
+                auto operation=st_str(request,L"operation");
+                st_require(st_valid_id(id),"Invalid session identifier");
+                auto root=st_sessions();
+                auto sessions=root.GetNamedArray(L"sessions");
+                auto session=st_find(sessions,id);
+                st_require(static_cast<bool>(session),"Session not found");
+                if (operation=="pin") {
+                    st_bool(session,L"pinned",request.GetNamedBoolean(L"pinned"));
+                } else if (operation=="rename") {
+                    auto title=st_str(request,L"title");
+                    st_require(!title.empty()&&title.size()<=400,"Invalid session title");
+                    st_set(session,L"title",title);
+                    st_bool(session,L"titleGenerated",true);
+                } else if (operation=="delete") {
+                    JsonArray remaining;
+                    for (auto const& item:sessions) {
+                        if (st_str(item.GetObject(),L"id")!=id) remaining.Append(item);
+                    }
+                    root.Insert(L"sessions",remaining);
+                } else throw std::runtime_error("Unknown session operation");
+                st_save_sessions(root);
+                st_num(out,L"sessionRevision",static_cast<double>(g_studio_session_rev));
             } else if (action=="clearImages") {
                 st_require(!g_studio_busy.load(),"Studio is running");
                 auto root=st_sessions();
