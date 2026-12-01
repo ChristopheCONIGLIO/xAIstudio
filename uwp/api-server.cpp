@@ -70,6 +70,11 @@
     #include <ctime>
     #include <exception>
     #include <filesystem>
+    #include <functional>
+    #include <regex>
+    #include <stdexcept>
+    #include <thread>
+    #include <unordered_set>
     #include <memory>
     #include <mutex>
     #include <optional>
@@ -150,6 +155,7 @@ struct HttpRequest {
     std::string method;
     std::string path;
     std::string body;
+    bool studio_request = false;
     // 0 = a complete, exactly framed request. Otherwise the 4xx to answer with
     // (parse_http_head's codes, 400 for a short body, 408 past a deadline).
     int status = 400;
@@ -203,7 +209,9 @@ HttpRequest read_request(StreamSocket const& socket) {
         if (got == 0)
             break;
     }
-    const ::xllama::HttpHead head = ::xllama::parse_http_head(data);
+    const auto candidate = ::xllama::parse_http_head(data, 24 * 1024 * 1024);
+    const auto head = candidate.path == "/studio" && candidate.studio_request &&
+        !candidate.studio_cross_site ? candidate : ::xllama::parse_http_head(data);
     if (head.status != 0) {
         req.status = head.status;
         req.error = head.error;
@@ -211,6 +219,7 @@ HttpRequest read_request(StreamSocket const& socket) {
     }
     req.method = head.method;
     req.path = head.path;
+    req.studio_request = head.studio_request && !head.studio_cross_site;
 
     const auto body_deadline = clock::now() + ::xllama::kHttpBodyDeadline;
     while (data.size() - head.body_start < head.content_length) {
@@ -1164,7 +1173,9 @@ std::string handle_tool_proposal_locked(const ::xllama::ApiRequestFields& fields
 std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const std::string& body,
                                const char*& status, ::xllama::ApiActivity::Ticket& ticket,
                                StreamSocket const& socket, bool stream, ChatResponse& response,
-                               const ::xllama::OllamaRequest* native, bool thinking) {
+                               const ::xllama::OllamaRequest* native, bool thinking,
+                               std::atomic<bool>* studio_abort = nullptr,
+                               std::function<void(std::string_view, std::string_view)> studio_progress = {}) {
     // A tool proposal is parsed here and executed by the client. This process
     // does not run tools. Plain chat (no schema, empty tools, tool_choice none)
     // stays on ChatFormat below. A native transcript that replays tool calls
@@ -1459,8 +1470,37 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
     }
     ::xllama::ReasoningTokenCounter reasoning_tokens(fmt.reasoning_prefill(),
                                                      fmt.thinking_markup); // #585
-    gp.on_token = [&reasoning_tokens](std::string_view piece) { reasoning_tokens.push(piece); };
+    ::xllama::StopSequenceFilter studio_filter(gp.stop_sequences);
+    std::optional<::xllama::ThinkingStreamSplitter> studio_splitter;
+    if (studio_progress && fmt.strip_thinking_content)
+        studio_splitter.emplace(fmt.reasoning_prefill(), fmt.thinking_markup);
+    auto studio_send = [&](std::string_view piece, bool finishing) {
+        if (!studio_progress)
+            return;
+        if (studio_splitter) {
+            auto split = studio_splitter->push(piece);
+            if (finishing) {
+                auto tail = studio_splitter->finish();
+                split.content += tail.content;
+                split.reasoning += tail.reasoning;
+            }
+            studio_progress(split.content, split.reasoning);
+        } else {
+            studio_progress(piece, {});
+        }
+    };
+    if (studio_abort) {
+        gp.abort_flag = studio_abort;
+        gp.abort_reason = ::xllama::AbortReason::ClientDisconnect;
+    }
+    gp.on_token = [&](std::string_view piece) {
+        reasoning_tokens.push(piece);
+        if (studio_progress)
+            studio_send(studio_filter.push(piece), false);
+    };
     const ::xllama::InferenceResult r = session->generate(gp);
+    if (studio_progress)
+        studio_send(studio_filter.finish(), true);
     if (!r.success) {
         status = "500 Internal Server Error";
         return openai_error_json("generation failed: " + r.error_msg);
@@ -2428,6 +2468,8 @@ const char* framing_status(int code) {
     }
 }
 
+#include "studio-server.inc"
+
 // Serve one accepted socket. Runs on a thread-pool work item, never inline
 // in ConnectionReceived: the listener does not raise the next connection
 // until that callback returns, so an in-line SSE reply hid the permit from
@@ -2450,8 +2492,24 @@ void handle_connection(StreamSocket const& socket, uint64_t generation) {
             return;
         }
 
-        // Health probe (also the spike gate: curl http://<ip>:<port>/ -> 200).
-        if (req.method == "GET" && (req.path == "/" || req.path == "/health")) {
+        if (req.method == "GET" && (req.path == "/" || req.path == "/index.html" ||
+                                    req.path == "/favicon.svg")) {
+            studio_serve_asset(socket, req.path);
+            return;
+        }
+        if (req.path == "/studio") {
+            studio_handle(socket, req);
+            return;
+        }
+        if (g_studio_busy.load() && req.method == "POST" &&
+            (req.path == "/api/pull" || req.path == "/api/chat" ||
+             req.path == "/api/generate" || req.path == "/api/embed" ||
+             req.path == "/api/embeddings" || req.path == "/v1/chat/completions" ||
+             req.path == "/v1/embeddings" || req.path == "/v1/images/generations")) {
+            write_response(socket, ::xllama::kApiBusyStatus, openai_error_json("studio job running"));
+            return;
+        }
+        if (req.method == "GET" && req.path == "/health") {
             write_response(socket, "200 OK",
                            ::xllama::health_json(package_version(),
                                                  ::xllama::build_api_capabilities(),
