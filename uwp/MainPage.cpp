@@ -397,6 +397,12 @@ void MainPageController::BuildStudioUI() {
     github.VerticalAlignment(VerticalAlignment::Bottom);
     github.TextAlignment(TextAlignment::Right);
     screen.Children().Append(github);
+
+    auto credit = line(L"Powered by xllama · Gianluca Mazza", 13, muted);
+    credit.HorizontalAlignment(HorizontalAlignment::Left);
+    credit.VerticalAlignment(VerticalAlignment::Bottom);
+    credit.TextAlignment(TextAlignment::Left);
+    screen.Children().Append(credit);
     m_root.Content(screen);
 }
 
