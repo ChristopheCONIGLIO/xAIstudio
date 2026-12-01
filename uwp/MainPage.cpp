@@ -4,6 +4,7 @@
 #ifdef XLLAMA_UWP
 
     #include "mainpage-internal.h"
+    #include <winrt/Windows.UI.Xaml.Markup.h>
 
 namespace xllama {
 
@@ -325,21 +326,27 @@ void MainPageController::BuildStudioUI() {
     brand.HorizontalAlignment(HorizontalAlignment::Center);
     brand.Margin(ThicknessHelper::FromLengths(0, 0, 0, 20));
 
-    Border logo;
-    logo.Width(56);
-    logo.Height(56);
-    logo.CornerRadius(winrt::Windows::UI::Xaml::CornerRadius{18, 18, 18, 18});
-    logo.Background(green);
-    logo.Margin(ThicknessHelper::FromLengths(0, 0, 15, 0));
-    auto mark = line(L"X", 36, SolidColorBrush({255, 255, 255, 255}));
-    mark.FontWeight(FontWeights::Bold());
-    mark.VerticalAlignment(VerticalAlignment::Center);
-    logo.Child(mark);
+    auto logo = winrt::Windows::UI::Xaml::Markup::XamlReader::Load(
+        LR"XAML(<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+            Width="46" Height="46" Margin="0,0,12,0" VerticalAlignment="Center">
+            <Canvas Width="24" Height="24">
+                <Ellipse Canvas.Left="2" Canvas.Top="2" Width="20" Height="20"
+                    Stroke="#107C10" StrokeThickness="2"/>
+                <Path Data="M5,6 C10,7 16,14 19,19 M19,6 C14,7 8,14 5,19"
+                    Stroke="#107C10" StrokeThickness="2"
+                    StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+            </Canvas>
+        </Viewbox>)XAML").as<UIElement>();
     brand.Children().Append(logo);
-    auto title = line(L"xAI studio", 45, ink);
+    auto title = line(L"xAI", 45, SolidColorBrush({255, 17, 17, 17}));
     title.FontWeight(FontWeights::Bold());
     title.VerticalAlignment(VerticalAlignment::Center);
+    title.Margin(ThicknessHelper::FromLengths(0, 0, 8, 0));
     brand.Children().Append(title);
+    auto studio = line(L"studio", 45, green);
+    studio.FontWeight(FontWeights::Bold());
+    studio.VerticalAlignment(VerticalAlignment::Center);
+    brand.Children().Append(studio);
     content.Children().Append(brand);
 
     m_studioStatus = line(L"Downloading models... (0%)", 20, green);
