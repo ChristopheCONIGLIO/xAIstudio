@@ -51,6 +51,10 @@ HTML output is checked for a complete document, and surrounding text or a single
 
 For audio, connect Trigger → Audio input → Speech to text → Conversation → Text to speech. WAV uploads and generated WAV workflow assets are limited to 3 MiB; Whisper transcription is limited to 30 seconds. Audio can be played/downloaded from Runs. The workspace has a shared 24 MiB quota; repeated audio runs may fill it. These new workflow features require a new Unified package and console verification.
 
+## Reasoning and speech recognition
+
+Conversation settings and workflow text nodes expose a reasoning token budget on supported GGUF models (-1 = unlimited/default; 0 = close the thinking block as soon as possible). The budget is inside the reply token limit and may be reduced to fit. Whisper transcription now retries poor or repetitive decodes within its time budget, based on upstream xllama #1094. These ports require fresh Xbox validation.
+
 ## Project status
 
 Early Developer Mode project. The first embedded web studio has been exercised on Xbox Series X; the latest interface revisions remain subject to a fresh console build and test. Models run one task at a time; speed and compatibility depend on the selected model and console resources.
