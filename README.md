@@ -71,4 +71,4 @@ The original MIT copyright notice and third-party notices are retained. See [LIC
 
 Independent project; not affiliated with or endorsed by Microsoft or Xbox.
 
-[Documentation](docs/README.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+[Experiment log](EXPERIMENTS.md) · [Documentation](docs/README.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)

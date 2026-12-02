@@ -1,0 +1,119 @@
+# Core 117 — Xbox experimentation log
+
+Living record of experiments, observed results, limitations and next steps for
+running local AI on Xbox. This is not a performance benchmark or a release
+changelog. Results reported by the project maintainer on Xbox Series X are
+distinguished from upstream xllama measurements and unverified hypotheses.
+
+## 2026-11-30 to 2026-12-02 — Initial integration and console tests
+
+### Environment
+
+- Xbox Series X, 16 GB physical unified memory, Developer Mode, UWP.
+- Core 117 uses the xllama inference engine and a console-hosted web interface.
+- Current practical UWP Game memory budget: approximately 5 GB, not the full
+  physical memory. The actual allocation limit and peak usage on this console
+  still need to be recorded.
+- Local inference, with the browser acting as a remote control surface.
+
+### Text models
+
+| Model | Quantization | Observed on Series X |
+| --- | --- | --- |
+| LFM2.5 350M | QAD-Q4_0 | Chat works |
+| LFM2.5 8B-A1B MoE | UD-IQ3_S (3.57 GB file) | Chat works; workflow improvement failed |
+| Mistral 7B Instruct v0.3 | Q3_K_M | Works |
+| Mistral 7B Instruct v0.3 | Q4_K_M | Works; context creation also failed during testing |
+| Qwen3.5 9B | Q3_K_S | Failed to create context |
+
+These are qualitative maintainer-reported observations, not repeated benchmark
+runs. The Mistral failures are not yet attributed to a specific quantization
+or allocation. Successful loading does not guarantee reliable long-context
+generation or correct structured output. An 8B MoE model is not equivalent to
+an 8B dense model in active parameters or computation.
+
+### Speech and image
+
+| Experiment | Status |
+| --- | --- |
+| Whisper speech-to-text | Validated on console |
+| Local text-to-speech | Validated on console |
+| Whisper anti-repetition fallback from xllama | Integrated; regression test pending |
+| Audio workflow blocks | Integrated; full chained workflow test pending |
+| Image generation | Console validation pending |
+
+Exact speech model variants, latency, accuracy, and peak memory were not
+recorded in these tests. No image-generation performance claim is made.
+
+### GitHub autonomous workflow
+
+Goal: connect local model generation to repository read/write operations,
+including automatic file names, additions, updates and explicit deletions.
+
+- Private repository connection initially failed with HTTP 409 because the
+  repository was not initialized. Initializing the branch resolved the blocker.
+- The console successfully generated a tic-tac-toe project and committed it
+  to GitHub. Repository content was subsequently read into the next AI node.
+- The subsequent improvement node failed with
+  `Invalid or incomplete model output; no commit` using LFM2.5 8B-A1B.
+  A similar failure was reported with another model.
+- The failed output was not committed. The initial project remains on GitHub.
+- End-to-end autonomous improvement, multifile deletion and repeated loops
+  remain unvalidated. No claim is made that the generated game is bug-free.
+
+Reference build: [Unified UWP build 46981207912](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/runs/46981207912).
+It includes the GitHub connector UI, automatic file operations, reasoning budget
+and Whisper fallback.
+
+### Current bottleneck: memory and context
+
+The 5 GB UWP budget constrains model weights, context/KV cache, runtime buffers
+and the rest of the application. The LFM2.5 8B-A1B catalogue defaults to a
+2,048-token context. A code-edit workflow needs room for the original code,
+instructions, reasoning (if enabled) and the generated replacement files.
+
+The current error does not prove memory exhaustion: a truncated generation
+or invalid structured output can produce the same result. Capture the actual
+context, prompt/completion tokens, finish reason, and memory measurements
+before attributing the failure to RAM.
+
+Related upstream evidence (not Core 117 Series X measurements): the xllama
+catalogue records a 2026-11-27 LFM2.5 8B-A1B context sweep on Series S:
+
+| Context | Recorded peak (MB, as reported upstream) |
+| ---: | ---: |
+| 2,048 | 3,508 |
+| 4,096 | 3,593 |
+| 8,192 | 3,647 |
+
+The reported increase from 2,048 to 8,192 is 139 MB. Upstream retained the
+2,048 default for its own product memory gate. See the
+[model manifest](uwp/models/manifest.json) and
+[upstream benchmark directory](bench/results/2026-11-27-lfm25-8b-nctx/).
+
+### Next experiments
+
+| Priority | Experiment | Success criterion |
+| --- | --- | --- |
+| 1 | Verify actual UWP Game memory budget and current/peak memory | Record application limit, working set and available GPU budget where exposed |
+| 2 | Test 4,096 and 8,192 context on the same GGUF | Successful load, valid generation, no allocation failure |
+| 3 | Test 16,384 context only if prior tests leave headroom | Measured safe allocation and stable output |
+| 4 | Add context and generation diagnostics | Report prompt, completion, reasoning, finish reason and structured-output failures |
+| 5 | Reduce memory overhead | Compare unloading idle models and KV-cache configurations |
+| 6 | Repeat GitHub create/read/improve/write | Valid second commit, preserved unrelated files, repeatable results |
+| 7 | Explore native Xbox GDK development | Establish eligibility and actual usable memory limits |
+
+Longer-term objective: investigate whether a supported native Xbox development
+route offers a larger memory budget than UWP. Do not assume that the full
+16 GB can be assigned to an application; access to GDK and console memory
+entitlements must be established separately. No memory-limit bypass or native
+port has been implemented.
+
+### Test record template
+
+For each new experiment, record the date, console, build/commit, model and
+quantization, backend, context length, reasoning budget, prompt and generated
+token counts, finish reason, load time, generation rate, memory limit and
+peak memory (where available), result, and reproducible error.
+
+Keep this log updated with failed as well as successful experiments.
