@@ -18,6 +18,12 @@
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Networking.Sockets.h>
 #include <winrt/Windows.System.Threading.h>
+#include <winrt/Windows.Web.Http.h>
+#include <winrt/Windows.Web.Http.Filters.h>
+#include <winrt/Windows.Media.SpeechSynthesis.h>
+#include <winrt/Windows.Security.Cryptography.h>
+#include <winrt/Windows.Storage.h>
+#include <winrt/Windows.Storage.Streams.h>
 // clang-format on
 
     #include "inference-bridge.h"
@@ -33,6 +39,8 @@
     #include "xllama/api_request_fields.h"
     #include "xllama/api_sampling.h"
     #include "xllama/app_settings.h"
+    #include "xllama/asr.h"
+    #include "xllama/audio_pcm.h"
     #include "xllama/chat_prompt.h"
     #include "xllama/compute_admission.h"
     #include "xllama/diffusion/request.h"

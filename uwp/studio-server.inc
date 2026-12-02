@@ -624,34 +624,297 @@ void st_run_session(JsonObject const& request,std::string const& type) {
     }
     if (!g_studio_stop.load()) st_title(session,root,model,st_str(request,L"lang",L"en"));
 }
-void st_run_pull(JsonObject const& request) {
-    auto name=::xllama::resolve_pull_model_name(st_str(request,L"model"));
+
+constexpr uint64_t kStudioModelMax = 4600000000ULL;
+constexpr uint64_t kStudioModelWarn = 4200000000ULL;
+
+bool st_hf_repo(const std::string& value) {
+    return value.size()<=180 && std::regex_match(value,std::regex(
+        R"([A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*)")) &&
+        value.find("..")==std::string::npos;
+}
+bool st_hf_file(const std::string& value) {
+    return value.size()<=200 && std::regex_match(value,std::regex(
+        R"([A-Za-z0-9][A-Za-z0-9._-]*\.gguf)",std::regex::icase)) &&
+        value.find("..")==std::string::npos &&
+        !std::regex_search(value,std::regex(R"(mmproj|projector|-[0-9]+-of-[0-9]+)",std::regex::icase));
+}
+bool st_hex(std::string const& value,size_t size) {
+    return value.size()==size && std::all_of(value.begin(),value.end(),[](char c) {
+        return (c>='0'&&c<='9')||(c>='a'&&c<='f');
+    });
+}
+std::string st_hf_get(std::string const& path) {
+    using namespace winrt::Windows::Web::Http;
+    using namespace winrt::Windows::Web::Http::Filters;
+    using namespace winrt::Windows::Storage::Streams;
+    HttpBaseProtocolFilter filter;
+    filter.AllowAutoRedirect(false);
+    filter.CacheControl().WriteBehavior(HttpCacheWriteBehavior::NoCache);
+    HttpClient client(filter);
+    client.DefaultRequestHeaders().UserAgent().TryParseAdd(L"xAI-studio/0.3");
+    auto pending=client.GetAsync(winrt::Windows::Foundation::Uri(
+        winrt::to_hstring("https://huggingface.co"+path)),HttpCompletionOption::ResponseHeadersRead);
+    if (pending.wait_for(std::chrono::seconds(15))!=winrt::Windows::Foundation::AsyncStatus::Completed) {
+        pending.Cancel(); throw std::runtime_error("Hugging Face request timed out");
+    }
+    auto response=pending.get();
+    st_require(response.IsSuccessStatusCode(),"Hugging Face refused the request");
+    auto input=response.Content().ReadAsInputStreamAsync().get();
+    std::string bytes;
+    Buffer buffer(32768);
+    for (;;) {
+        auto pending_read=input.ReadAsync(buffer,32768,InputStreamOptions::Partial);
+        if (pending_read.wait_for(std::chrono::seconds(15))!=winrt::Windows::Foundation::AsyncStatus::Completed) {
+            pending_read.Cancel(); throw std::runtime_error("Hugging Face response timed out");
+        }
+        auto part=pending_read.get();
+        if (!part.Length()) break;
+        st_require(bytes.size()+part.Length()<=4*1024*1024,"Hugging Face response too large");
+        winrt::com_array<uint8_t> data;
+        winrt::Windows::Security::Cryptography::CryptographicBuffer::CopyToByteArray(part,data);
+        bytes.append(reinterpret_cast<const char*>(data.data()),data.size());
+    }
+    return bytes;
+}
+bool st_hf_public(JsonObject const& obj) {
+    if (obj.GetNamedBoolean(L"private",false) || obj.GetNamedBoolean(L"disabled",false)) return false;
+    auto gated=obj.GetNamedValue(L"gated",JsonValue::CreateBooleanValue(false));
+    return gated.ValueType()==JsonValueType::Boolean && !gated.GetBoolean();
+}
+JsonArray st_hf_search(JsonObject const& request) {
+    auto query=st_str(request,L"query");
+    st_require(query.size()<=160,"Search too long");
+    auto encoded=winrt::to_string(winrt::Windows::Foundation::Uri::EscapeComponent(winrt::to_hstring(query)));
+    auto sort=st_str(request,L"sort",L"downloads");
+    st_require(sort=="downloads"||sort=="lastModified","Invalid sort");
+    auto raw=JsonArray::Parse(winrt::to_hstring(st_hf_get(
+        "/api/models?filter=gguf&pipeline_tag=text-generation&limit=50&direction=-1&sort="+sort+"&search="+encoded)));
+    JsonArray rows;
+    for (auto const& value:raw) {
+        auto obj=value.GetObject();
+        auto id=st_str(obj,L"id");
+        if (!st_hf_repo(id)||!st_hf_public(obj)) continue;
+        JsonObject row;
+        st_set(row,L"repo",id);
+        st_num(row,L"downloads",obj.GetNamedNumber(L"downloads",0));
+        st_num(row,L"likes",obj.GetNamedNumber(L"likes",0));
+        rows.Append(row);
+    }
+    return rows;
+}
+JsonArray st_hf_files(std::string const& repo) {
+    st_require(st_hf_repo(repo),"Invalid Hugging Face repository");
+    auto obj=JsonObject::Parse(winrt::to_hstring(st_hf_get("/api/models/"+repo+"?blobs=true")));
+    st_require(st_hf_public(obj),"Only public, ungated repositories are supported");
+    auto revision=st_str(obj,L"sha");
+    st_require(st_hex(revision,40),"Missing immutable repository revision");
+    JsonArray rows;
+    for (auto const& value:obj.GetNamedArray(L"siblings",JsonArray())) {
+        auto file=value.GetObject();
+        auto name=st_str(file,L"rfilename");
+        if (!st_hf_file(name)) continue;
+        auto lfs=file.GetNamedObject(L"lfs",JsonObject());
+        auto sha=st_str(lfs,L"sha256");
+        double bytes=file.GetNamedNumber(L"size",0);
+        if (!st_hex(sha,64)||!std::isfinite(bytes)||bytes<=0||bytes!=std::floor(bytes)) continue;
+        JsonObject row;
+        st_set(row,L"id","hf-"+sha.substr(0,32));
+        st_set(row,L"repo",repo); st_set(row,L"filename",name);
+        st_set(row,L"revision",revision); st_set(row,L"sha256",sha);
+        st_num(row,L"size_bytes",bytes);
+        st_bool(row,L"pullable",bytes<=static_cast<double>(kStudioModelMax));
+        st_bool(row,L"installed",::xllama::IsModelProvisioned(winrt::to_hstring("hf-"+sha.substr(0,32)).c_str(),
+            {::xllama::utf8_to_wstring(name)}));
+        rows.Append(row);
+        if (rows.Size()>=150) break;
+    }
+    return rows;
+}
+JsonArray st_catalogue() {
     ::xllama::ManifestTrust trust;
-    auto manifest=::xllama::LoadModelManifest(&trust,false);
-    auto* entry=::xllama::FindManifestEntry(manifest,::xllama::utf8_to_wstring(name));
-    st_require(entry && ::xllama::api_pull_model_allowed(pull_descriptor(*entry,trust)) &&
-        pull_entry_loads_as_bundled(*entry,::xllama::LoadModelManifest()),"Model is not a trusted catalogue download");
+    auto bundled=::xllama::LoadModelManifest(&trust,false);
+    auto all=::xllama::LoadModelManifest();
+    JsonArray rows;
+    for (auto const& e:all) {
+        auto id=::xllama::wstring_to_utf8(e.name);
+        auto kind=::xllama::wstring_to_utf8(e.kind);
+        auto role=::xllama::wstring_to_utf8(e.role);
+        if (kind!="diffusion"&&!::xllama::role_is_chat(role)) continue;
+        uint64_t size=0; std::vector<std::wstring> files;
+        for (auto const& f:e.files) {size+=f.approx_bytes;files.push_back(f.filename);}
+        bool installed=::xllama::IsModelProvisioned(e.name,files);
+        auto* entry=::xllama::FindManifestEntry(bundled,e.name);
+        bool image=kind=="diffusion";
+        bool pullable=entry && pull_entry_loads_as_bundled(*entry,all) &&
+            (image ? id==::xllama::diffusion::kDiffusionModel :
+             ::xllama::api_pull_model_allowed(pull_descriptor(*entry,trust)));
+        JsonObject row;
+        st_set(row,L"id",id); st_set(row,L"display",::xllama::wstring_to_utf8(e.display));
+        st_set(row,L"kind",kind); st_set(row,L"role",role);
+        st_set(row,L"category",image?"image":"conversation");
+        st_set(row,L"source",id.rfind("hf-",0)==0?"huggingface":"catalogue");
+        st_num(row,L"size_bytes",static_cast<double>(size));
+        st_num(row,L"n_ctx",::xllama::catalogue_n_ctx(e.n_ctx,kind=="gguf"));
+        st_bool(row,L"installed",installed);
+        st_bool(row,L"pullable",pullable&&size<=kStudioModelMax);
+        rows.Append(row);
+    }
+    return rows;
+}
+void st_download(::xllama::ManifestEntry const& entry,bool exact=false) {
     auto guard=g_pull_gate.try_acquire();
     st_require(guard.owns_lock(),"Another model download is running");
-    st_phase("download",name);
+    auto id=::xllama::wstring_to_utf8(entry.name);
+    st_phase("download",id);
     bool ok=false; std::wstring reason;
-    ::xllama::ModelDownloader::DownloadAsync(entry->hf_base_url,
-        ::xllama::utf8_to_wstring(::xllama::resolve_local_path("models/"+name)),entry->files,
+    ::xllama::ModelDownloader::DownloadAsync(entry.hf_base_url,
+        ::xllama::utf8_to_wstring(::xllama::resolve_local_path("models/"+id)),entry.files,
         winrt::Windows::UI::Core::CoreDispatcher{nullptr},
         [](uint64_t done,uint64_t total) {
             std::lock_guard<std::mutex> lock(g_studio_mutex);
             st_num(g_studio_job,L"completed",static_cast<double>(done));
             st_num(g_studio_job,L"total",static_cast<double>(total));
-        },[&](bool success,std::wstring msg) {ok=success;reason=std::move(msg);}).get();
+        },[&](bool success,std::wstring msg) {ok=success;reason=std::move(msg);},{},exact).get();
     st_require(ok,::xllama::wstring_to_utf8(reason).c_str());
-    st_phase("loading",name);
-    auto permit=acquire_compute_job_or_busy();
-    st_require(static_cast<bool>(permit),"Downloaded, but inference worker is busy");
-    auto& hub=::xllama::session_hub(); std::lock_guard<std::mutex> lock(hub.mtx);
-    hub.invalidate_locked(name);
-    std::string error;
-    auto* loaded=hub.ensure_locked(name,::xllama::CatalogueSessionParams(name),&error,::xllama::SessionOwner::Api);
-    st_require(loaded!=nullptr,error.c_str());
+}
+void st_hf_import(JsonObject const& request) {
+    #ifdef XLLAMA_STORE_SKU
+    throw std::runtime_error("Custom imports require Developer Mode");
+    #else
+    auto repo=st_str(request,L"repo"), filename=st_str(request,L"filename");
+    auto revision=st_str(request,L"revision"), sha=st_str(request,L"sha256");
+    st_require(st_hf_repo(repo)&&st_hf_file(filename)&&st_hex(sha,64)&&st_hex(revision,40),
+               "Invalid Hugging Face selection");
+    JsonObject selected{nullptr};
+    for (auto const& item:st_hf_files(repo)) {
+        auto row=item.GetObject();
+        if (st_str(row,L"filename")==filename&&st_str(row,L"revision")==revision&&st_str(row,L"sha256")==sha) {
+            selected=row; break;
+        }
+    }
+    st_require(static_cast<bool>(selected),"File changed; refresh the repository");
+    auto size=static_cast<uint64_t>(selected.GetNamedNumber(L"size_bytes"));
+    st_require(size>0&&size<=kStudioModelMax,"Model exceeds the 4.6 GB limit");
+    st_require(size<kStudioModelWarn||request.GetNamedBoolean(L"confirmed",false),
+               "Very high memory risk; confirmation required");
+    auto id=st_str(selected,L"id");
+    auto root=st_read("studio-models.json");
+    if (!root) {root=JsonObject();root.Insert(L"models",JsonArray());}
+    auto rows=root.GetNamedArray(L"models");
+    st_require(rows.Size()<256,"Local catalogue limit reached");
+    for (auto const& value:rows) st_require(st_str(value.GetObject(),L"name")!=id,"Model already registered");
+    st_require(!::xllama::FindManifestEntry(::xllama::LoadModelManifest(),::xllama::utf8_to_wstring(id)),
+               "Model identifier already exists");
+    ::xllama::ManifestEntry entry;
+    entry.name=::xllama::utf8_to_wstring(id);
+    entry.display=::xllama::utf8_to_wstring(filename.substr(0,filename.size()-5));
+    entry.kind=L"gguf";
+    entry.n_ctx=size>=kStudioModelWarn?512:2048;
+    entry.hf_base_url=::xllama::utf8_to_wstring("https://huggingface.co/"+repo+"/resolve/"+revision);
+    ::xllama::ModelFile file;
+    file.filename=::xllama::utf8_to_wstring(filename); file.sha256=::xllama::utf8_to_wstring(sha);
+    file.approx_bytes=size; entry.files.push_back(file);
+    JsonObject model, pin; JsonArray files;
+    st_set(model,L"name",id); st_set(model,L"display",::xllama::wstring_to_utf8(entry.display));
+    st_set(model,L"kind","gguf"); st_set(model,L"hf_base_url",::xllama::wstring_to_utf8(entry.hf_base_url));
+    st_set(model,L"model_name",repo); st_num(model,L"n_ctx",entry.n_ctx);
+    st_set(pin,L"filename",filename); st_set(pin,L"sha256",sha); st_num(pin,L"approx_bytes",static_cast<double>(size));
+    files.Append(pin);model.Insert(L"files",files);
+    st_download(entry,true);
+    rows.Append(model);
+    st_write("studio-models.json",root,1024*1024);
+    #endif
+}
+void st_run_pull(JsonObject const& request) {
+    if (st_str(request,L"provider")=="huggingface") {st_hf_import(request);return;}
+    auto name=::xllama::resolve_pull_model_name(st_str(request,L"model"));
+    ::xllama::ManifestTrust trust;
+    auto manifest=::xllama::LoadModelManifest(&trust,false);
+    auto* entry=::xllama::FindManifestEntry(manifest,::xllama::utf8_to_wstring(name));
+    st_require(entry && pull_entry_loads_as_bundled(*entry,::xllama::LoadModelManifest()),
+               "Model is not a trusted catalogue download");
+    st_require((entry->kind==L"diffusion"&&name==::xllama::diffusion::kDiffusionModel)||
+        ::xllama::api_pull_model_allowed(pull_descriptor(*entry,trust)),"Unsupported model");
+    uint64_t size=0;
+    for (auto const& file:entry->files) size+=file.approx_bytes;
+    st_require(size<=kStudioModelMax,"Model exceeds the 4.6 GB limit");
+    st_download(*entry);
+}
+void st_run_audio(JsonObject const& request) {
+    auto mode=st_str(request,L"mode");
+    auto lang=st_str(request,L"language",L"fr");
+    JsonObject result;
+    st_set(result,L"mode",mode);st_set(result,L"date",st_now());
+    if (mode=="tts") {
+        auto text=st_str(request,L"text");
+        st_require(!text.empty()&&text.size()<=4000,"Text must contain 1–4000 bytes");
+        auto permit=acquire_compute_job_or_busy();
+        st_require(static_cast<bool>(permit),"Inference worker busy");
+        st_phase("audio","System voice");
+        using namespace winrt::Windows::Media::SpeechSynthesis;
+        SpeechSynthesizer synth;
+        for (auto const& voice:SpeechSynthesizer::AllVoices()) {
+            if (winrt::to_string(voice.Language()).rfind(lang,0)==0) {synth.Voice(voice);break;}
+        }
+        st_require(winrt::to_string(synth.Voice().Language()).rfind(lang,0)==0,
+                   "No installed console voice for this language");
+        auto pending=synth.SynthesizeTextToStreamAsync(winrt::to_hstring(text));
+        if (pending.wait_for(std::chrono::seconds(60))!=winrt::Windows::Foundation::AsyncStatus::Completed) {
+            pending.Cancel();throw std::runtime_error("Speech synthesis timed out");
+        }
+        auto stream=pending.get();
+        st_require(stream.Size()>0&&stream.Size()<=8*1024*1024,"Audio output too large");
+        winrt::Windows::Storage::Streams::DataReader reader(stream.GetInputStreamAt(0));
+        auto size=static_cast<uint32_t>(stream.Size());
+        st_require(reader.LoadAsync(size).get()==size,"Incomplete audio");
+        auto data=reader.ReadBuffer(size);
+        st_set(result,L"audio",winrt::to_string(winrt::Windows::Security::Cryptography::CryptographicBuffer::EncodeToBase64String(data)));
+        st_set(result,L"mime",winrt::to_string(stream.ContentType()));
+        st_set(result,L"text",text);
+    } else if (mode=="stt") {
+        #ifdef XLLAMA_USE_ORT
+        auto encoded=st_str(request,L"audio");
+        st_require(encoded.size()<=12*1024*1024,"WAV file too large");
+        auto data=winrt::Windows::Security::Cryptography::CryptographicBuffer::DecodeFromBase64String(winrt::to_hstring(encoded));
+        st_require(data.Length()<=8*1024*1024,"WAV file too large");
+        winrt::com_array<uint8_t> bytes;
+        winrt::Windows::Security::Cryptography::CryptographicBuffer::CopyToByteArray(data,bytes);
+        std::string why;
+        auto pcm=::xllama::audio::parse_wav(std::string_view(reinterpret_cast<const char*>(bytes.data()),bytes.size()),&why);
+        st_require(static_cast<bool>(pcm),why.c_str());
+        auto input=::xllama::audio::prepare_asr_input(*pcm);
+        st_require(static_cast<bool>(input),"Audio must be 30 seconds or shorter");
+        st_require(::xllama::asr::is_whisper_language(lang),"Unsupported language");
+        std::string text;
+        if (input->energy().has_speech) {
+            const std::string model="whisper-base-cpu-fp32";
+            auto manifest=::xllama::LoadModelManifest();
+            auto* entry=::xllama::FindManifestEntry(manifest,L"whisper-base-cpu-fp32");
+            st_require(entry&&entry->role==L"transcription","Whisper is unavailable in this build");
+            auto bundled=::xllama::LoadModelManifest(nullptr,false);
+            auto* trusted=::xllama::FindManifestEntry(bundled,entry->name);
+            st_require(trusted&&same_pull_manifest_entry(*entry,*trusted),"Whisper catalogue override refused");
+            std::vector<std::wstring> files;for (auto const& f:entry->files) files.push_back(f.filename);
+            if (!::xllama::IsModelProvisioned(entry->name,files)) st_download(*entry);
+            st_phase("audio",model);
+            auto permit=acquire_compute_job_or_busy();
+            st_require(static_cast<bool>(permit),"Inference worker busy");
+            auto hub=acquire_hub_or_busy();
+            st_require(hub.owns_lock(),"Inference worker busy");
+            ::xllama::make_room_for_transient_job_locked(::xllama::session_hub(),
+                ::xllama::CatalogueHeadroomMb(model),::xllama::working_set_mb(),::xllama::app_memory_limit_mb());
+            ::xllama::asr::Transcriber transcriber(::xllama::resolve_model_path(model));
+            auto transcript=transcriber.transcribe(*input,lang);
+            st_require(!transcript.timed_out,"Transcription timed out");
+            text=transcript.text;
+        }
+        st_set(result,L"text",text);
+        #else
+        throw std::runtime_error("Whisper requires the Unified package");
+        #endif
+    } else throw std::runtime_error("Invalid audio mode");
+    st_write("studio-audio.json",result,12*1024*1024);
 }
 void st_worker(std::string body) {
     std::string error;
@@ -662,6 +925,7 @@ void st_worker(std::string body) {
         if (kind=="workflow") st_run_workflow(request);
         else if (kind=="chat"||kind=="image") st_run_session(request,kind);
         else if (kind=="pull") st_run_pull(request);
+        else if (kind=="audio") st_run_audio(request);
         else throw std::runtime_error("Unknown studio job");
     } catch (winrt::hresult_error const& e) {error=winrt::to_string(e.message());}
       catch (const std::exception& e) {error=e.what();}
@@ -731,7 +995,12 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req) {
         st_require(req.method=="POST" && req.studio_request,"Same-origin studio request required");
         auto request=JsonObject::Parse(winrt::to_hstring(req.body));
         auto action=st_str(request,L"action");
-        {
+        if (action=="hfSearch"||action=="hfFiles"||action=="catalogue"||action=="audioResult") {
+            if (action=="hfSearch") out.Insert(L"data",st_hf_search(request));
+            else if (action=="hfFiles") out.Insert(L"data",st_hf_files(st_str(request,L"repo")));
+            else if (action=="catalogue") out.Insert(L"data",st_catalogue());
+            else {auto result=st_read("studio-audio.json"); if (result) out.Insert(L"data",result);else out.Insert(L"data",JsonValue::CreateNullValue());}
+        } else {
             std::lock_guard<std::mutex> lock(g_studio_mutex);
             st_init_locked();
             if (action=="status") out=st_status_locked();
@@ -801,7 +1070,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req) {
             } else if (action=="start") {
                 st_require(!g_studio_busy.load(),"Studio is running");
                 auto kind=st_str(request,L"kind");
-                st_require(kind=="workflow"||kind=="chat"||kind=="image"||kind=="pull","Unknown job");
+                st_require(kind=="workflow"||kind=="chat"||kind=="image"||kind=="pull"||kind=="audio","Unknown job");
                 if (kind=="workflow"&&request.HasKey(L"data")) {
                     st_require(request.GetNamedNumber(L"expectedRevision",static_cast<double>(g_studio_workflow_rev))==static_cast<double>(g_studio_workflow_rev),
                                "Workflow changed on Xbox. Reload it before running.");
@@ -819,7 +1088,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req) {
                 catch (...) {g_studio_busy.store(false); g_studio_job=nullptr; throw;}
                 out=st_status_locked();
             } else if (action=="stop") {
-                if (g_studio_busy.load()&&st_str(g_studio_job,L"kind")!="pull") {
+                if (g_studio_busy.load()&&st_str(g_studio_job,L"kind")!="pull"&&st_str(g_studio_job,L"kind")!="audio") {
                     g_studio_stop.store(true);
                     if (st_str(g_studio_job,L"phase")=="image")
                         ::xllama::write_local_text("diffuse-cancel.flag","1");
