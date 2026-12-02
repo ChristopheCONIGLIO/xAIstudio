@@ -177,6 +177,7 @@ std::string st_gh_run(JsonObject const& n,std::string const& input,JsonObject co
     std::string token,repo;bool reset=false;
     {std::lock_guard<std::mutex> lock(g_studio_mutex);token=g_studio_github_token;repo=g_studio_github_repo;reset=g_studio_github_reset;}
     st_require(!token.empty()&&st_gh_repo(repo),"Connect GitHub in Settings first");
+    st_require(st_str(n,L"githubRepo")==repo,"GitHub node repository differs from the connected repository. Check the node settings.");
     auto action=st_str(n,L"githubAction",L"read"),file=st_str(n,L"githubPath",L"index.html"),root="/repos/"+repo;
     st_require(st_gh_path(file),"Invalid GitHub path");
     auto call=[&](std::string const& method,std::string const& path,JsonObject const& body=nullptr,bool missing=false){return st_gh_request(token,method,root+path,body,missing);};
@@ -224,6 +225,12 @@ StudioGraph st_graph(JsonObject const& w, bool execute) {
                    std::abs(y)<=1000000 && std::isfinite(temp) && temp>=0 && temp<=2,
                    "Invalid node parameters");
         if(type=="audioInput")st_require(st_str(n,L"audio").size()<=4*1024*1024,"Audio input too large");
+        if(type=="github"){
+            auto action=st_str(n,L"githubAction",L"read"),repo=st_str(n,L"githubRepo"),file=st_str(n,L"githubPath",L"index.html");
+            st_require((repo.empty()||st_gh_repo(repo))&&st_gh_path(file)&&(action=="read"||action=="write"||action=="list"||action=="reset"),"Invalid GitHub node");
+            st_require(st_str(n,L"githubMessage").size()<=300,"Commit message too long");
+        }
+        if(type=="text"){auto format=st_str(n,L"outputFormat",L"text");st_require(format=="text"||format=="html"||format=="json"||format=="js"||format=="python","Invalid output format");}
         if (type == "image") {
             auto steps = n.GetNamedNumber(L"steps",1), seed = n.GetNamedNumber(L"seed",0);
             st_require(steps>=1 && steps<=4 && steps==std::floor(steps) &&
@@ -241,6 +248,8 @@ StudioGraph st_graph(JsonObject const& w, bool execute) {
                    !g.parent.count(to), "Invalid connection");
         auto ft=st_str(g.nodes.at(from),L"type"), tt=st_str(g.nodes.at(to),L"type");
         st_require(ft!="image" && ft!="output" && tt!="input", "Invalid connection");
+        bool audio=ft=="audioInput"||ft=="tts";
+        st_require((!audio||tt=="stt"||tt=="output")&&(tt!="stt"||audio),"Invalid audio connection");
         g.parent.emplace(to,from);
         g.children.at(from).push_back(to);
     }
@@ -261,7 +270,10 @@ StudioGraph st_graph(JsonObject const& w, bool execute) {
         auto type=st_str(g.nodes.at(id),L"type");
         if (st_action_type(type)) action=true;
     }
-    if (execute) st_require(action,"Connect an action to the trigger");
+    if(execute){
+        st_require(action,"Connect an action to the trigger");
+        for(auto const& id:g.order)if(st_str(g.nodes.at(id),L"type")=="stt")st_require(g.parent.count(id)!=0,"Speech to text requires WAV input");
+    }
     return g;
 }
 bool st_text_limit(JsonObject const& obj,const wchar_t* name,size_t limit,bool optional=false) {
@@ -484,6 +496,7 @@ void st_run_workflow(JsonObject const& request) {
     auto w=st_find(lib.GetNamedArray(L"workflows"),st_str(request,L"workflowId"));
     st_require(w!=nullptr,"Unknown workflow");
     auto g=st_graph(w,true);
+    {std::lock_guard<std::mutex> lock(g_studio_mutex);for(auto const& id:g.order){auto n=g.nodes.at(id);if(st_str(n,L"type")!="github")continue;st_require(!g_studio_github_token.empty()&&st_str(n,L"githubRepo")==g_studio_github_repo,"Connect the GitHub repository selected in each node");if(st_str(n,L"githubAction")=="reset")st_require(g_studio_github_reset&&st_str(request,L"githubResetRepo")==g_studio_github_repo,"Reset not confirmed");}}
     auto repeat=request.GetNamedNumber(L"repeat",1);
     st_require(repeat==1||repeat==2||repeat==5||repeat==10||repeat==20||repeat==25,
                "Invalid repeat count");
@@ -577,7 +590,7 @@ void st_run_workflow(JsonObject const& request) {
                         if (result.HasKey(L"studio_budget")) rec.Insert(L"budget",result.GetNamedValue(L"studio_budget"));
                         st_set(rec,L"finish",st_str(result.GetNamedArray(L"choices").GetObjectAt(0),L"finish_reason"));
                     } else if(type=="github"){
-                        st_set(rec,L"output",st_gh_run(n,input,request));st_num(rec,L"http",200);
+                        st_set(rec,L"model","GitHub");st_set(rec,L"requestPrompt",st_str(n,L"githubAction")+" "+st_str(n,L"githubRepo")+"/main/"+st_str(n,L"githubPath"));st_set(rec,L"output",st_gh_run(n,input,request));st_num(rec,L"http",200);
                     } else if(type=="audioInput"){
                         auto audio=st_str(n,L"audio");st_require(audio.size()<=4*1024*1024&&audio.rfind("UklGR",0)==0,"Import a WAV first");
                         auto key=st_id();assets.Insert(winrt::to_hstring(key),JsonValue::CreateStringValue(winrt::to_hstring(audio)));st_set(rec,L"assetId",key);
