@@ -1,4 +1,6 @@
-# xAI studio
+# core 117
+
+<img src="uwp/studio/favicon.svg" alt="core 117 logo" width="96">
 
 **An open-source autonomous AI platform for Xbox.**
 
@@ -22,13 +24,13 @@ Import compatible models directly from the web settings. Conversations, images, 
 Requires an Xbox Series console in **Developer Mode**, a computer or phone on the same local network, and internet access for the initial model downloads. Development has been tested on Xbox Series X; this fork has not been independently validated on Series S.
 
 1. Activate [Xbox Developer Mode](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation).
-2. Get the xAI studio package from this repository's [Releases](https://github.com/ChristopheCONIGLIO/xAIstudio/releases), when available, or a successful [UWP build](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/workflows/build-uwp.yml). Select the **Unified** package.
+2. Get the core 117 package from this repository's [Releases](https://github.com/ChristopheCONIGLIO/xAIstudio/releases), when available, or a successful [UWP build](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/workflows/build-uwp.yml). Select the **Unified** package.
 3. In Xbox Dev Home, enable Xbox Device Portal and open its HTTPS address in your browser.
 4. Extract the build archive and install the MSIX with the supplied Visual C++ dependency and test certificate as required. Verify the supplied SHA-256 checksums before installing.
-5. Launch **xAI studio** on the console. On first launch, wait for the required text and image models to finish downloading.
+5. Launch **core 117** on the console. On first launch, wait for the required text and image models to finish downloading.
 6. Open the HTTP address shown on the Xbox, normally `http://<xbox-ip>:11434`, on a device connected to the same network.
 
-[Installation guide](docs/install-release.md) · [Using xAI studio](docs/using-the-app.md)
+[Installation guide](docs/install-release.md) · [Using core 117](docs/using-the-app.md)
 
 **Security:** the local API starts automatically and does not require authentication. Use only a trusted LAN; do not expose the port to the internet.
 
@@ -38,9 +40,9 @@ Early Developer Mode project. The first embedded web studio has been exercised o
 
 ## Credits & licence
 
-xAI studio is developed and maintained by [ChristopheCONIGLIO](https://github.com/ChristopheCONIGLIO).
+core 117 is developed and maintained by [ChristopheCONIGLIO](https://github.com/ChristopheCONIGLIO).
 
-**Powered by [xllama](https://github.com/gianlucamazza/xllama)**, the open-source Xbox inference engine created by Gianluca Mazza and its contributors. xAI studio builds on that substantial work and adds a console-hosted AI workspace, an autonomous workflow runner and persistent browser-accessible histories.
+**Powered by [xllama](https://github.com/gianlucamazza/xllama)**, the open-source Xbox inference engine created by Gianluca Mazza and its contributors. core 117 builds on that substantial work and adds a console-hosted AI workspace, an autonomous workflow runner and persistent browser-accessible histories.
 
 The original MIT copyright notice and third-party notices are retained. See [LICENSE](LICENSE), [NOTICE](NOTICE), [model and runtime licences](LICENSES/) and [contributors](CONTRIBUTORS.md).
 

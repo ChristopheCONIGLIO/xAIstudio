@@ -62,7 +62,7 @@ void MainPageController::BuildUI() {
     m_modelText = TextBlock();
     m_modelText.FontSize(28);
     m_modelText.FontWeight(FontWeights::SemiBold());
-    m_modelText.Text(L"xllama");
+    m_modelText.Text(L"core 117");
 
     // 10-foot: 18pt at full or near-full opacity reads from the couch; the old
     // 14pt / 0.7 status line did not.
@@ -327,23 +327,16 @@ void MainPageController::BuildStudioUI() {
     brand.Margin(ThicknessHelper::FromLengths(0, 0, 0, 20));
 
     auto logo = winrt::Windows::UI::Xaml::Markup::XamlReader::Load(
-        LR"XAML(<Viewbox xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-            Width="46" Height="46" Margin="0,0,12,0" VerticalAlignment="Center">
-            <Canvas Width="24" Height="24">
-                <Ellipse Canvas.Left="2" Canvas.Top="2" Width="20" Height="20"
-                    Stroke="#107C10" StrokeThickness="2"/>
-                <Path Data="M5,6 C10,7 16,14 19,19 M19,6 C14,7 8,14 5,19"
-                    Stroke="#107C10" StrokeThickness="2"
-                    StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-            </Canvas>
-        </Viewbox>)XAML").as<UIElement>();
+        LR"XAML(<Image xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+            Source="ms-appx:///Assets/Square150x150Logo.png" Width="54" Height="54"
+            Margin="0,0,12,0" VerticalAlignment="Center" Stretch="Uniform"/>)XAML").as<UIElement>();
     brand.Children().Append(logo);
-    auto title = line(L"xAI", 45, SolidColorBrush({255, 17, 17, 17}));
+    auto title = line(L"core", 45, SolidColorBrush({255, 17, 17, 17}));
     title.FontWeight(FontWeights::Bold());
     title.VerticalAlignment(VerticalAlignment::Center);
     title.Margin(ThicknessHelper::FromLengths(0, 0, 8, 0));
     brand.Children().Append(title);
-    auto studio = line(L"studio", 45, green);
+    auto studio = line(L"117", 45, green);
     studio.FontWeight(FontWeights::Bold());
     studio.VerticalAlignment(VerticalAlignment::Center);
     brand.Children().Append(studio);
@@ -813,7 +806,7 @@ winrt::fire_and_forget MainPageController::ShowDisclaimerIfNeeded() {
     winrt::Windows::UI::Xaml::Controls::TextBlock body;
     body.TextWrapping(winrt::Windows::UI::Xaml::TextWrapping::Wrap);
     #ifndef XLLAMA_STORE_SKU
-    body.Text(L"xAI studio automatically downloads text and image models and starts "
+    body.Text(L"core 117 automatically downloads text and image models and starts "
               L"an unauthenticated API on your local network. Use only a trusted "
               L"network and do not forward its port to the internet. Inference "
               L"runs on this device. Generated outputs may be inaccurate or inappropriate. "

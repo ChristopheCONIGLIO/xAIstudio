@@ -1,4 +1,4 @@
-# Using xAI studio
+# Using core 117
 
 Open the address shown on your Xbox in a browser on the same local network.
 

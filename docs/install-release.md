@@ -1,4 +1,4 @@
-# Install xAI studio on Xbox
+# Install core 117 on Xbox
 
 ## Requirements
 
@@ -11,11 +11,11 @@
 
 Activate Microsoft's [Xbox Developer Mode](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation). In Dev Home, enable Xbox Device Portal in Remote Access settings, configure authentication, and open the HTTPS address displayed on the console, normally `https://<xbox-ip>:11443`.
 
-The Device Portal uses its own credentials and certificate. It is separate from the xAI studio web server.
+The Device Portal uses its own credentials and certificate. It is separate from the core 117 web server.
 
 ## 2. Get the package
 
-Use only this repository's [Releases](https://github.com/ChristopheCONIGLIO/xAIstudio/releases) or its [UWP build artifacts](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/workflows/build-uwp.yml). If using CI, choose the successful **Unified** build for the desired commit. The archive and internal package names may still contain `xllama`; the installed application is xAI studio.
+Use only this repository's [Releases](https://github.com/ChristopheCONIGLIO/xAIstudio/releases) or its [UWP build artifacts](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/workflows/build-uwp.yml). If using CI, choose the successful **Unified** build for the desired commit. The archive and internal package names may still contain `xllama`; the installed application is core 117.
 
 Extract the archive. Locate the MSIX, `Microsoft.VCLibs.x64.14.00.appx`, test signing certificate and `SHA256SUMS` if supplied. Keep every file named in the checksums together.
 
@@ -36,13 +36,13 @@ In Xbox Device Portal, open My games & apps, add the MSIX and supply the Visual 
 
 The original [Device Portal documentation](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/device-portal-xbox) explains the console's installation UI.
 
-## 4. Start xAI studio
+## 4. Start core 117
 
-Launch xAI studio from Dev Home. On first launch it prepares the default text and image models. Downloads require internet access; the local inference does not require a cloud AI account.
+Launch core 117 from Dev Home. On first launch it prepares the default text and image models. Downloads require internet access; the local inference does not require a cloud AI account.
 
 When the console is ready, open the HTTP address shown on its screen, normally `http://<xbox-ip>:11434`.
 
-Leave xAI studio active on Xbox while using it. You may close the web browser during an autonomous workflow and reconnect later.
+Leave core 117 active on Xbox while using it. You may close the web browser during an autonomous workflow and reconnect later.
 
 ## Troubleshooting
 
@@ -53,4 +53,4 @@ Leave xAI studio active on Xbox while using it. You may close the web browser du
 
 The default HTTP service has no authentication. Do not forward the port to the internet.
 
-[Using xAI studio](using-the-app.md)
+[Using core 117](using-the-app.md)
