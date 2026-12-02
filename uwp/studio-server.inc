@@ -1219,7 +1219,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
     try {
         if (remote&&req.method=="GET") {
             out.Insert(L"data",st_catalogue());
-            st_num(out,L"remoteVersion",1);st_bool(out,L"ok",true);
+            st_num(out,L"remoteVersion",2);st_bool(out,L"ok",true);
             write_response(socket,"200 OK",winrt::to_string(out.Stringify()));
             return;
         }
@@ -1227,18 +1227,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
         auto request=JsonObject::Parse(winrt::to_hstring(req.body));
         auto action=st_str(request,L"action");
         if (remote) {
-            auto token=st_str(request,L"token");
-            auto pair=st_read("studio-remote-pair.json");
-            st_require(st_hex(token,48)&&pair&&st_sha256(token)==st_str(pair,L"hash"),"Remote pairing required");
-            request.Remove(L"token");
             st_require(action=="hfFiles"||action=="status"||(action=="start"&&st_str(request,L"kind")=="pull"),"Remote action not allowed");
-        }
-        if (!remote&&action=="remotePair") {
-            std::lock_guard<std::mutex> lock(g_studio_mutex);
-            auto token=st_id()+st_id(); JsonObject pair;
-            st_set(pair,L"hash",st_sha256(token));st_write("studio-remote-pair.json",pair,2048);
-            st_set(out,L"token",token);st_bool(out,L"ok",true);
-            st_send(socket,"200 OK","application/json; charset=utf-8",winrt::to_string(out.Stringify()));return;
         }
         if (action=="hfSearch"||action=="hfFiles"||action=="catalogue"||action=="audioResult") {
             if (action=="hfSearch") {std::string next;out.Insert(L"data",st_hf_search(request,next));st_set(out,L"next",next);}
