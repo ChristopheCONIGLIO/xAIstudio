@@ -151,6 +151,8 @@ bool st_gh_source(std::string const& p){
     if(!st_gh_path(p))return false;
     auto low=p;std::transform(low.begin(),low.end(),low.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
     if(low.front()=='.'||low.find("/.")!=std::string::npos||low.find("node_modules/")!=std::string::npos||low.find("vendor/")!=std::string::npos||low.find("secret")!=std::string::npos||low.find("credential")!=std::string::npos||low.find("token")!=std::string::npos)return false;
+    auto filename=low.substr(low.find_last_of('/')==std::string::npos?0:low.find_last_of('/')+1);
+    if(filename=="package-lock.json"||filename=="yarn.lock"||filename=="pnpm-lock.yaml")return false;
     auto dot=low.find_last_of('.');
     static const std::unordered_set<std::string> exts={".html",".htm",".css",".js",".mjs",".ts",".tsx",".jsx",".py",".json",".md",".txt",".php",".sql",".xml",".svg",".java",".cs",".cpp",".c",".h",".hpp",".rs",".go",".rb",".lua",".sh",".yaml",".yml"};
     return dot!=std::string::npos&&exts.count(low.substr(dot))!=0;
@@ -176,7 +178,7 @@ JsonObject st_gh_bundle(std::string answer){
         auto p=st_str(f,L"path"),v=st_str(f,L"content"),key=p;std::transform(key.begin(),key.end(),key.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
         if(!st_gh_source(p)||!names.insert(key).second||v.empty()||v.find('\0')!=std::string::npos||v.size()>80000)return nullptr;
         total+=v.size();if(total>160000)return nullptr;
-        if(key.size()>=5&&key.substr(key.size()-5)==".html"){auto html=st_clean_code(v,"html");if(html.empty())return nullptr;st_set(f,L"content",html);}
+        if((key.size()>=5&&key.substr(key.size()-5)==".html")||(key.size()>=4&&key.substr(key.size()-4)==".htm")){auto html=st_clean_code(v,"html");if(html.empty())return nullptr;st_set(f,L"content",html);}
         if(key.size()>=5&&key.substr(key.size()-5)==".json"){JsonValue value{nullptr};if(!JsonValue::TryParse(winrt::to_hstring(v),value))return nullptr;}
     }
     for(auto const& p:names)for(auto const& q:names)if(p!=q&&q.rfind(p+"/",0)==0)return nullptr;
@@ -209,7 +211,7 @@ JsonValue st_gh_request(std::string const& token,std::string const& method,std::
     st_require(response.IsSuccessStatusCode(),("GitHub HTTP "+std::to_string(status)).c_str());
     auto raw=response.Content().ReadAsStringAsync().get();st_require(raw.size()<=2*1024*1024,"GitHub response too large");return JsonValue::Parse(raw);
 }
-std::string st_gh_run(JsonObject const& n,std::string const& input,JsonObject const& request,JsonObject const& rec,JsonObject const& source,size_t readBudget){
+std::string st_gh_run(JsonObject const& n,std::string const& input,JsonObject const& request,JsonObject const& rec,JsonObject const& source,size_t readBudget,std::string const& nextPrompt){
     std::string token,repo;bool reset=false;
     {std::lock_guard<std::mutex> lock(g_studio_mutex);token=g_studio_github_token;repo=g_studio_github_repo;reset=g_studio_github_reset;}
     st_require(!token.empty()&&st_gh_repo(repo),"Connect GitHub in Settings first");
@@ -229,7 +231,15 @@ std::string st_gh_run(JsonObject const& n,std::string const& input,JsonObject co
         auto entries=tree.GetNamedArray(L"tree");
         std::unordered_map<std::string,JsonObject> existing;std::vector<std::string> paths;
         for(auto const& e:entries){auto row=e.GetObject();auto p=st_str(row,L"path");existing.emplace(p,row);if(st_str(row,L"type")=="blob"&&st_str(row,L"mode")!="120000"&&st_gh_source(p))paths.push_back(p);}
-        auto rank=[](std::string const& p){return p=="index.html"||p=="main.py"?0:p.find('/')==std::string::npos?1:2;};
+        auto hint=nextPrompt;std::transform(hint.begin(),hint.end(),hint.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+        auto rank=[&](std::string const& p){
+            auto low=p;std::transform(low.begin(),low.end(),low.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+            auto dot=low.find_last_of('.');auto ext=dot==std::string::npos?"":low.substr(dot);
+            if(hint.find(low)!=std::string::npos)return 0;
+            if(p=="index.html"||p=="main.py")return 1;
+            if((ext==".css"&&(hint.find("design")!=std::string::npos||hint.find("style")!=std::string::npos||hint.find("css")!=std::string::npos))||(ext==".js"&&(hint.find("logic")!=std::string::npos||hint.find("javascript")!=std::string::npos)))return 2;
+            return p.find('/')==std::string::npos?3:4;
+        };
         std::sort(paths.begin(),paths.end(),[&](auto const& x,auto const& y){return rank(x)!=rank(y)?rank(x)<rank(y):x<y;});
         if(action=="list"){JsonArray names;for(auto const& p:paths){if(names.Size()>=200)break;names.Append(JsonValue::CreateStringValue(winrt::to_hstring(p)));}return winrt::to_string(names.Stringify());}
         if(action=="read"){
@@ -652,6 +662,7 @@ void st_run_workflow(JsonObject const& request) {
                         for(auto const& child:g.children.at(id)){auto next=g.nodes.at(child);if(st_str(next,L"type")=="github"&&st_gh_auto(next)&&st_str(next,L"githubAction")=="write")format="files";}
                         if(format=="files")instruction+="\nReturn only JSON: {\"files\":[{\"path\":\"relative/name.ext\",\"content\":\"complete file contents\"}]}. Choose names automatically. Up to 8 source files. For an existing project, include only changed or new files, never files omitted from the snapshot. No patches, no explanation. Keep code compact.";
                         else if(format!="text"&&!format.empty())instruction+="\nReturn the complete "+format+" file only, not a patch. For HTML include html, head and body closing tags. For js/python use one fenced code block. No explanation.";
+                        st_set(rec,L"requestPrompt",instruction);
                         JsonObject result{nullptr};std::string answer;
                         for(int attempt=0;attempt<(format=="text"||format.empty()?1:3);++attempt){
                             if(attempt)st_phase("text",model);
@@ -670,9 +681,9 @@ void st_run_workflow(JsonObject const& request) {
                         if (result.HasKey(L"studio_budget")) rec.Insert(L"budget",result.GetNamedValue(L"studio_budget"));
                         st_set(rec,L"finish",st_str(result.GetNamedArray(L"choices").GetObjectAt(0),L"finish_reason"));
                     } else if(type=="github"){
-                        size_t budget=12000;
-                        for(auto const& child:g.children.at(id)){auto next=g.nodes.at(child);if(st_str(next,L"type")!="text")continue;auto nextModel=st_str(next,L"model");if(nextModel.empty())nextModel=default_model;auto descriptor=st_model(nextModel);if(descriptor){auto ctx=static_cast<int>(descriptor.GetNamedNumber(L"n_ctx",2048));auto limit=std::max(256,ctx*3/2-600-static_cast<int>(st_str(next,L"prompt").size()));budget=std::min(budget,static_cast<size_t>(limit));}}
-                        st_set(rec,L"model","GitHub");st_set(rec,L"requestPrompt",st_str(n,L"githubAction")+" "+st_str(n,L"githubRepo")+"/main/"+(st_gh_auto(n)?"[automatic]":st_str(n,L"githubPath")));st_set(rec,L"output",st_gh_run(n,input,request,rec,source,budget));st_num(rec,L"http",200);
+                        size_t budget=12000;std::string nextPrompt;
+                        for(auto const& child:g.children.at(id)){auto next=g.nodes.at(child);if(st_str(next,L"type")!="text")continue;nextPrompt+=" "+st_str(next,L"prompt");auto nextModel=st_str(next,L"model");if(nextModel.empty())nextModel=default_model;auto descriptor=st_model(nextModel);if(descriptor){auto ctx=static_cast<int>(descriptor.GetNamedNumber(L"n_ctx",2048));auto limit=std::max(256,ctx*3/2-600-static_cast<int>(st_str(next,L"prompt").size()));budget=std::min(budget,static_cast<size_t>(limit));}}
+                        st_set(rec,L"model","GitHub");st_set(rec,L"requestPrompt",st_str(n,L"githubAction")+" "+st_str(n,L"githubRepo")+"/main/"+(st_gh_auto(n)?"[automatic]":st_str(n,L"githubPath")));st_set(rec,L"output",st_gh_run(n,input,request,rec,source,budget,nextPrompt));st_num(rec,L"http",200);
                     } else if(type=="audioInput"){
                         auto audio=st_str(n,L"audio");st_require(audio.size()<=4*1024*1024&&audio.rfind("UklGR",0)==0,"Import a WAV first");
                         auto key=st_id();assets.Insert(winrt::to_hstring(key),JsonValue::CreateStringValue(winrt::to_hstring(audio)));st_set(rec,L"assetId",key);
