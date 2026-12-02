@@ -22,6 +22,7 @@
 #include <winrt/Windows.Web.Http.Filters.h>
 #include <winrt/Windows.Media.SpeechSynthesis.h>
 #include <winrt/Windows.Security.Cryptography.h>
+#include <winrt/Windows.Security.Cryptography.Core.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Storage.Streams.h>
 // clang-format on
@@ -2081,7 +2082,8 @@ std::string handle_training_status() {
 
 // POST /v1/images/generations — same guardrails as the Image dialog (steps 1–4).
 std::string handle_images_locked(const std::string& body, const char*& status,
-                                 std::atomic<bool>* studio_abort = nullptr) {
+                                 std::atomic<bool>* studio_abort = nullptr,
+                                 const std::string& studio_model = ::xllama::diffusion::kDiffusionModel) {
     JsonObject root{nullptr};
     if (!JsonObject::TryParse(winrt::to_hstring(body), root) || root == nullptr) {
         status = "400 Bad Request";
@@ -2109,7 +2111,7 @@ std::string handle_images_locked(const std::string& body, const char*& status,
         if (!::xllama::write_local_text("prompt.txt", prompt) ||
             !::xllama::write_local_text("diffuse-steps.txt", std::to_string(steps)) ||
             !::xllama::write_local_text("diffuse-seed.txt", std::to_string(seed)) ||
-            !::xllama::write_local_text("diffuse-model.txt", diff::kDiffusionModel)) {
+            !::xllama::write_local_text("diffuse-model.txt", studio_model)) {
             status = "500 Internal Server Error";
             return openai_error_json("cannot write the image request to LocalState");
         }
@@ -2124,7 +2126,7 @@ std::string handle_images_locked(const std::string& body, const char*& status,
     // The caller holds hub.mtx. Free the resident chat model first when the
     // pipeline would not fit next to it (#548).
     if (::xllama::make_room_for_transient_job_locked(
-            ::xllama::session_hub(), ::xllama::CatalogueHeadroomMb(diff::kDiffusionModel),
+            ::xllama::session_hub(), ::xllama::CatalogueHeadroomMb(studio_model),
             ::xllama::working_set_mb(), ::xllama::app_memory_limit_mb()))
         ::xllama::log_output(
             "[xllama] api: released the resident chat model to fit the image pipeline\n");

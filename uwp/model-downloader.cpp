@@ -1024,7 +1024,8 @@ std::vector<ManifestEntry> LoadModelManifest(ManifestTrust* trust, bool include_
         auto local=winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
         auto imported=read_manifest_file(std::wstring(local.Path().c_str())+L"\\studio-models.json");
         for (auto& e:imported) {
-            if (e.name.rfind(L"hf-",0)==0 && e.kind==L"gguf" && !FindManifestEntry(entries,e.name))
+            if (e.name.rfind(L"hf-",0)==0 && (e.kind==L"gguf" ||
+                (e.name.rfind(L"hf-img-",0)==0&&e.kind==L"diffusion")) && !FindManifestEntry(entries,e.name))
                 entries.push_back(std::move(e));
         }
     }

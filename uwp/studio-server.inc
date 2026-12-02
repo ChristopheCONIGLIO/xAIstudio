@@ -364,7 +364,15 @@ JsonObject st_chat(JsonObject const& payload, bool progress) {
 std::string st_chat_answer(JsonObject const& result) {
     return st_str(result.GetNamedArray(L"choices").GetObjectAt(0).GetNamedObject(L"message"),L"content");
 }
-std::string st_image(std::string_view prompt,double steps,double seed) {
+std::string st_image(std::string_view prompt,double steps,double seed,
+                     std::string const& model=::xllama::diffusion::kDiffusionModel) {
+    st_require(st_valid_id(model),"Invalid image model");
+    auto manifest=::xllama::LoadModelManifest();
+    auto* entry=::xllama::FindManifestEntry(manifest,::xllama::utf8_to_wstring(model));
+    st_require(entry&&entry->kind==L"diffusion","Unsupported image model");
+    std::vector<std::wstring> expected;
+    for (auto const& f:entry->files) expected.push_back(f.filename);
+    st_require(::xllama::IsModelProvisioned(entry->name,expected),"Image model is not installed");
     JsonObject p; st_set(p,L"prompt",prompt); st_num(p,L"steps",steps); st_num(p,L"seed",seed);
     auto permit=acquire_compute_job_or_busy();
     st_require(static_cast<bool>(permit),"Inference worker busy");
@@ -373,7 +381,7 @@ std::string st_image(std::string_view prompt,double steps,double seed) {
     st_require(!g_studio_stop.load(),"Stopped");
     auto ticket=activity().begin("studio-image");
     const char* status="200 OK";
-    auto json=handle_images_locked(winrt::to_string(p.Stringify()),status,&g_studio_stop);
+    auto json=handle_images_locked(winrt::to_string(p.Stringify()),status,&g_studio_stop,model);
     record_outcome(ticket,status,json);
     if (http_code(status)!=200) throw std::runtime_error(error_text(json));
     auto result=JsonObject::Parse(winrt::to_hstring(json));
@@ -447,7 +455,8 @@ void st_run_workflow(JsonObject const& request) {
                 }
                 auto input=source?st_str(source,L"output"):"";
                 auto prompt=st_prompt(st_str(n,L"prompt"),input);
-                auto model=type=="image"?std::string(::xllama::diffusion::kDiffusionModel):st_str(n,L"model");
+                auto model=st_str(n,L"model");
+                if (type=="image"&&model.empty()) model=st_str(request,L"imageModel",winrt::to_hstring(::xllama::diffusion::kDiffusionModel).c_str());
                 if (type=="text"&&model.empty()) model=default_model;
                 auto temp=n.GetNamedNumber(L"temp",.3);
                 auto steps=n.GetNamedNumber(L"steps",1), seed=n.GetNamedNumber(L"seed",0);
@@ -480,7 +489,7 @@ void st_run_workflow(JsonObject const& request) {
                         if (result.HasKey(L"studio_budget")) rec.Insert(L"budget",result.GetNamedValue(L"studio_budget"));
                         st_set(rec,L"finish",st_str(result.GetNamedArray(L"choices").GetObjectAt(0),L"finish_reason"));
                     } else if (type=="image") {
-                        auto image=st_image(prompt,steps,seed); auto key=st_id();
+                        auto image=st_image(prompt,steps,seed,model); auto key=st_id();
                         assets.Insert(winrt::to_hstring(key),JsonValue::CreateStringValue(winrt::to_hstring(image)));
                         st_set(rec,L"assetId",key); st_num(rec,L"http",200);
                     }
@@ -603,13 +612,14 @@ void st_run_session(JsonObject const& request,std::string const& type) {
             st_set(g_studio_job,L"finish",st_str(result.GetNamedArray(L"choices").GetObjectAt(0),L"finish_reason"));
         }
     } else {
-        st_phase("image",::xllama::diffusion::kDiffusionModel);
+        auto image_model=st_str(request,L"imageModel",winrt::to_hstring(::xllama::diffusion::kDiffusionModel).c_str());
+        st_phase("image",image_model);
         auto steps=request.GetNamedNumber(L"steps",4);
         auto seed=request.HasKey(L"seed")?request.GetNamedNumber(L"seed"):
             static_cast<double>(winrt::Windows::Security::Cryptography::CryptographicBuffer::GenerateRandomNumber());
         st_session_checkpoint(root);
         st_require(steps>=1&&steps<=4&&steps==std::floor(steps)&&seed>=0&&seed<=4294967295.0&&seed==std::floor(seed),"Invalid image parameters");
-        auto png=st_image(prompt,steps,seed);
+        auto png=st_image(prompt,steps,seed,image_model);
         if (!g_studio_stop.load()) {
             JsonObject item; st_set(item,L"data",png); st_set(item,L"prompt",prompt);
             st_num(item,L"steps",steps); st_num(item,L"seed",seed);
@@ -644,12 +654,12 @@ bool st_hex(std::string const& value,size_t size) {
         return (c>='0'&&c<='9')||(c>='a'&&c<='f');
     });
 }
-std::string st_hf_get(std::string const& path) {
+std::string st_hf_get(std::string const& path,bool redirect=false) {
     using namespace winrt::Windows::Web::Http;
     using namespace winrt::Windows::Web::Http::Filters;
     using namespace winrt::Windows::Storage::Streams;
     HttpBaseProtocolFilter filter;
-    filter.AllowAutoRedirect(false);
+    filter.AllowAutoRedirect(redirect);
     filter.CacheControl().WriteBehavior(HttpCacheWriteBehavior::NoCache);
     HttpClient client(filter);
     client.DefaultRequestHeaders().UserAgent().TryParseAdd(L"xAI-studio/0.3");
@@ -684,12 +694,14 @@ bool st_hf_public(JsonObject const& obj) {
 }
 JsonArray st_hf_search(JsonObject const& request) {
     auto query=st_str(request,L"query");
+    const bool image=st_str(request,L"category")=="image";
+    if (image&&query.empty()) query="sd-turbo";
     st_require(query.size()<=160,"Search too long");
     auto encoded=winrt::to_string(winrt::Windows::Foundation::Uri::EscapeComponent(winrt::to_hstring(query)));
     auto sort=st_str(request,L"sort",L"downloads");
     st_require(sort=="downloads"||sort=="lastModified","Invalid sort");
     auto raw=JsonArray::Parse(winrt::to_hstring(st_hf_get(
-        "/api/models?filter=gguf&pipeline_tag=text-generation&limit=50&direction=-1&sort="+sort+"&search="+encoded)));
+        std::string(image?"/api/models?filter=onnx&pipeline_tag=text-to-image":"/api/models?filter=gguf&pipeline_tag=text-generation")+"&limit=50&direction=-1&sort="+sort+"&search="+encoded)));
     JsonArray rows;
     for (auto const& value:raw) {
         auto obj=value.GetObject();
@@ -731,6 +743,81 @@ JsonArray st_hf_files(std::string const& repo) {
     }
     return rows;
 }
+
+std::string st_sha256(std::string const& bytes) {
+    using namespace winrt::Windows::Security::Cryptography;
+    using namespace winrt::Windows::Security::Cryptography::Core;
+    auto buffer=CryptographicBuffer::CreateFromByteArray(winrt::array_view<const uint8_t>(
+        reinterpret_cast<const uint8_t*>(bytes.data()),static_cast<uint32_t>(bytes.size())));
+    auto hash=HashAlgorithmProvider::OpenAlgorithm(HashAlgorithmNames::Sha256()).HashData(buffer);
+    return winrt::to_string(CryptographicBuffer::EncodeToHexString(hash));
+}
+JsonArray st_hf_image_files(std::string const& repo) {
+    st_require(st_hf_repo(repo),"Invalid Hugging Face repository");
+    auto obj=JsonObject::Parse(winrt::to_hstring(st_hf_get("/api/models/"+repo+"?blobs=true")));
+    st_require(st_hf_public(obj),"Only public, ungated repositories are supported");
+    const auto revision=st_str(obj,L"sha");
+    st_require(st_hex(revision,40),"Missing immutable repository revision");
+    JsonArray rows;
+    auto lower=repo;
+    std::transform(lower.begin(),lower.end(),lower.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+    bool turbo=lower.find("sd-turbo")!=std::string::npos;
+    for (auto const& tag:obj.GetNamedArray(L"tags",JsonArray()))
+        if (winrt::to_string(tag.GetString()).find("stabilityai/sd-turbo")!=std::string::npos) turbo=true;
+    if (!turbo) return rows;
+    const std::vector<std::string> required={"text_encoder/model.onnx","unet/model.onnx",
+        "vae_decoder/model.onnx","tokenizer/vocab.json","tokenizer/merges.txt"};
+    auto siblings=obj.GetNamedArray(L"siblings",JsonArray());
+    std::unordered_map<std::string,JsonObject> by_name;
+    for (auto const& value:siblings) {
+        auto file=value.GetObject();auto name=st_str(file,L"rfilename");
+        if (name.find(".onnx_data")!=std::string::npos||name.find(".onnx.data")!=std::string::npos||
+            name.find("weights.pb")!=std::string::npos) return rows;
+        by_name.emplace(name,file);
+    }
+    if (!by_name.count("model_index.json")) return rows;
+    uint64_t size=0;
+    for (auto const& name:required) {
+        if (!by_name.count(name)) return rows;
+        auto bytes=by_name.at(name).GetNamedNumber(L"size",0);
+        if (!std::isfinite(bytes)||bytes<=0||bytes!=std::floor(bytes)||bytes>2000000000.0) return rows;
+        if (name.rfind("tokenizer/",0)==0&&bytes>4*1024*1024) return rows;
+        size+=static_cast<uint64_t>(bytes);
+    }
+    if (size>kStudioModelMax) return rows;
+    const auto base="/"+repo+"/resolve/"+revision+"/";
+    auto index=JsonObject::Parse(winrt::to_hstring(st_hf_get(base+"model_index.json",true)));
+    const auto pipeline=st_str(index,L"_class_name");
+    if (pipeline!="StableDiffusionPipeline"&&pipeline!="ORTStableDiffusionPipeline") return rows;
+    auto scheduler=index.GetNamedArray(L"scheduler",JsonArray());
+    if (scheduler.Size()!=2||winrt::to_string(scheduler.GetStringAt(1))!="EulerDiscreteScheduler") return rows;
+    JsonArray files;
+    std::string identity=repo+revision;
+    for (auto const& name:required) {
+        auto file=by_name.at(name); auto bytes=file.GetNamedNumber(L"size");
+        std::string sha;
+        if (file.HasKey(L"lfs")&&file.GetNamedValue(L"lfs").ValueType()==JsonValueType::Object)
+            sha=st_str(file.GetNamedObject(L"lfs"),L"sha256");
+        if (!st_hex(sha,64)) {
+            if (name.rfind("tokenizer/",0)!=0) return rows;
+            auto data=st_hf_get(base+name,true);
+            if (data.size()!=static_cast<size_t>(bytes)) return rows;
+            sha=st_sha256(data);
+        }
+        JsonObject pin;st_set(pin,L"filename",name);st_set(pin,L"sha256",sha);
+        st_num(pin,L"approx_bytes",bytes);files.Append(pin);identity+=sha;
+    }
+    auto fingerprint=st_sha256(identity), id="hf-img-"+fingerprint.substr(0,32);
+    JsonObject row;st_set(row,L"id",id);st_set(row,L"repo",repo);
+    st_set(row,L"display",repo+" · SD-Turbo ONNX");st_set(row,L"revision",revision);
+    st_set(row,L"sha256",fingerprint);st_set(row,L"category","image");
+    st_num(row,L"size_bytes",static_cast<double>(size));st_bool(row,L"pullable",true);
+    row.Insert(L"files",files);
+    std::vector<std::wstring> expected;for (auto const& name:required) expected.push_back(::xllama::utf8_to_wstring(name));
+    st_bool(row,L"installed",::xllama::IsModelProvisioned(::xllama::utf8_to_wstring(id),expected));
+    rows.Append(row);return rows;
+}
+
 JsonArray st_catalogue() {
     ::xllama::ManifestTrust trust;
     auto bundled=::xllama::LoadModelManifest(&trust,false);
@@ -826,8 +913,77 @@ void st_hf_import(JsonObject const& request) {
     st_write("studio-models.json",root,1024*1024);
     #endif
 }
+
+void st_hf_image_import(JsonObject const& request) {
+    #ifdef XLLAMA_STORE_SKU
+    throw std::runtime_error("Custom imports require Developer Mode");
+    #else
+    st_require(request.GetNamedBoolean(L"confirmed",false),"Experimental image model requires confirmation");
+    auto repo=st_str(request,L"repo"),revision=st_str(request,L"revision"),sha=st_str(request,L"sha256");
+    st_require(st_hf_repo(repo)&&st_hex(sha,64)&&st_hex(revision,40),"Invalid selection");
+    JsonObject selected{nullptr};
+    for (auto const& value:st_hf_image_files(repo)) {
+        auto row=value.GetObject();
+        if (st_str(row,L"revision")==revision&&st_str(row,L"sha256")==sha) {selected=row;break;}
+    }
+    st_require(static_cast<bool>(selected),"Image export does not match the supported layout");
+    auto id=st_str(selected,L"id");
+    auto root=st_read("studio-models.json");
+    if (!root) {root=JsonObject();root.Insert(L"models",JsonArray());}
+    auto rows=root.GetNamedArray(L"models");
+    st_require(rows.Size()<256,"Local catalogue limit reached");
+    for (auto const& value:rows) st_require(st_str(value.GetObject(),L"name")!=id,"Model already registered");
+    st_require(!::xllama::FindManifestEntry(::xllama::LoadModelManifest(),::xllama::utf8_to_wstring(id)),
+        "Model identifier already exists");
+    ::xllama::ManifestEntry entry;entry.name=::xllama::utf8_to_wstring(id);
+    entry.display=::xllama::utf8_to_wstring(repo+" · SD-Turbo ONNX");
+    entry.kind=L"diffusion";entry.hf_base_url=::xllama::utf8_to_wstring("https://huggingface.co/"+repo+"/resolve/"+revision);
+    auto files=selected.GetNamedArray(L"files");
+    for (auto const& value:files) {
+        auto pin=value.GetObject();::xllama::ModelFile file;
+        file.filename=::xllama::utf8_to_wstring(st_str(pin,L"filename"));
+        file.sha256=::xllama::utf8_to_wstring(st_str(pin,L"sha256"));
+        file.approx_bytes=static_cast<uint64_t>(pin.GetNamedNumber(L"approx_bytes"));
+        entry.files.push_back(file);
+    }
+    JsonObject model;st_set(model,L"name",id);st_set(model,L"display",::xllama::wstring_to_utf8(entry.display));
+    st_set(model,L"kind","diffusion");st_set(model,L"hf_base_url",::xllama::wstring_to_utf8(entry.hf_base_url));
+    st_set(model,L"model_name",repo);model.Insert(L"files",files);
+    st_download(entry,true);
+    rows.Append(model);st_write("studio-models.json",root,1024*1024);
+    #endif
+}
+void st_remove_import(JsonObject const& request) {
+    auto id=st_str(request,L"model");
+    st_require(st_valid_id(id)&&id.rfind("hf-",0)==0,"Only Studio imports may be removed here");
+    auto root=st_read("studio-models.json");
+    st_require(static_cast<bool>(root),"Local catalogue is empty");
+    JsonArray remaining;
+    bool found=false;
+    for (auto const& value:root.GetNamedArray(L"models")) {
+        if (st_str(value.GetObject(),L"name")==id) found=true;else remaining.Append(value);
+    }
+    st_require(found,"Unknown import");
+    auto permit=acquire_compute_job_or_busy();
+    st_require(static_cast<bool>(permit),"Inference worker busy");
+    auto hub_lock=acquire_hub_or_busy();
+    st_require(hub_lock.owns_lock(),"Inference worker busy");
+    auto gate=::xllama::ModelDownloader::WriterGate().try_acquire();
+    st_require(gate.owns_lock(),"Model writer busy");
+    auto& hub=::xllama::session_hub();
+    st_require(hub.model!=id&&::xllama::read_local_text("model.txt")!=id,
+        "Select and use another model before removing the active one");
+    auto dir=std::filesystem::path(::xllama::resolve_local_path("models/"+id));
+    std::error_code ec;
+    std::filesystem::remove_all(dir,ec);
+    st_require(!ec,"Could not remove model files");
+    root.Insert(L"models",remaining);
+    st_write("studio-models.json",root,1024*1024);
+}
+
 void st_run_pull(JsonObject const& request) {
     if (st_str(request,L"provider")=="huggingface") {st_hf_import(request);return;}
+    if (st_str(request,L"provider")=="hfImage") {st_hf_image_import(request);return;}
     auto name=::xllama::resolve_pull_model_name(st_str(request,L"model"));
     ::xllama::ManifestTrust trust;
     auto manifest=::xllama::LoadModelManifest(&trust,false);
@@ -997,7 +1153,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req) {
         auto action=st_str(request,L"action");
         if (action=="hfSearch"||action=="hfFiles"||action=="catalogue"||action=="audioResult") {
             if (action=="hfSearch") out.Insert(L"data",st_hf_search(request));
-            else if (action=="hfFiles") out.Insert(L"data",st_hf_files(st_str(request,L"repo")));
+            else if (action=="hfFiles") out.Insert(L"data",st_str(request,L"category")=="image"?st_hf_image_files(st_str(request,L"repo")):st_hf_files(st_str(request,L"repo")));
             else if (action=="catalogue") out.Insert(L"data",st_catalogue());
             else {auto result=st_read("studio-audio.json"); if (result) out.Insert(L"data",result);else out.Insert(L"data",JsonValue::CreateNullValue());}
         } else {
@@ -1067,6 +1223,9 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req) {
                     session.Insert(L"images",JsonArray()); st_num(session,L"updated",st_epoch_ms());
                     st_save_sessions(root);
                 }
+            } else if (action=="removeModel") {
+                st_require(!g_studio_busy.load(),"Studio is running");
+                st_remove_import(request);
             } else if (action=="start") {
                 st_require(!g_studio_busy.load(),"Studio is running");
                 auto kind=st_str(request,L"kind");
