@@ -120,6 +120,84 @@ void st_init_locked() {
     g_studio_initialized = true;
 }
 
+bool st_action_type(std::string const& t){return t=="text"||t=="image"||t=="github"||t=="audioInput"||t=="stt"||t=="tts";}
+bool st_node_type(std::string const& t){return st_action_type(t)||t=="input"||t=="output";}
+std::string st_clean_code(std::string answer,std::string const& format){
+    if(format.empty()||format=="text")return answer;
+    auto trim=[](std::string v){auto a=v.find_first_not_of(" \t\r\n");return a==std::string::npos?std::string{}:v.substr(a,v.find_last_not_of(" \t\r\n")-a+1);};
+    answer=trim(answer);
+    auto fence=answer.find("```");
+    bool fenced=false;
+    if(fence!=std::string::npos){auto begin=answer.find('\n',fence),end=answer.find("```",begin==std::string::npos?fence+3:begin+1);if(begin!=std::string::npos&&end!=std::string::npos&&answer.find("```",end+3)==std::string::npos){answer=trim(answer.substr(begin+1,end-begin-1));fenced=true;}}
+    if(format=="html"){
+        auto lower=answer;std::transform(lower.begin(),lower.end(),lower.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+        auto begin=lower.find("<!doctype html");if(begin==std::string::npos)begin=lower.find("<html");
+        auto end=lower.rfind("</html>");
+        if(begin==std::string::npos||end==std::string::npos||end<begin||lower.find("<html",begin)==std::string::npos||lower.find("<head",begin)==std::string::npos||lower.find("</head>",begin)==std::string::npos||lower.find("<body",begin)==std::string::npos||lower.find("</body>",begin)==std::string::npos)return {};
+        return answer.substr(begin,end+7-begin);
+    }
+    if(format=="json"){JsonValue value{nullptr};return JsonValue::TryParse(winrt::to_hstring(answer),value)?answer:std::string{};}
+    if((format=="js"||format=="python")&&fenced&&!answer.empty())return answer;
+    return {};
+}
+std::string st_prompt(std::string prompt,std::string const& input);
+JsonObject st_audio_result(JsonObject const& request);
+std::string g_studio_github_token,g_studio_github_repo;
+bool g_studio_github_reset=false;
+bool st_gh_repo(std::string const& s){return s.size()<=180&&s.find("..")==std::string::npos&&std::regex_match(s,std::regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"));}
+bool st_gh_path(std::string const& s){return !s.empty()&&s.size()<=240&&s.front()!='/'&&s.back()!='/'&&s.find("..")==std::string::npos&&s.find("//")==std::string::npos&&std::regex_match(s,std::regex("[A-Za-z0-9_./-]+"));}
+std::string st_b64(std::string const& s){
+    using namespace winrt::Windows::Security::Cryptography;
+    return winrt::to_string(CryptographicBuffer::EncodeToBase64String(CryptographicBuffer::CreateFromByteArray(winrt::array_view<const uint8_t>(reinterpret_cast<const uint8_t*>(s.data()),static_cast<uint32_t>(s.size())))));
+}
+std::string st_unb64(std::string s){
+    using namespace winrt::Windows::Security::Cryptography;
+    s.erase(std::remove_if(s.begin(),s.end(),[](unsigned char c){return std::isspace(c)!=0;}),s.end());
+    auto b=CryptographicBuffer::DecodeFromBase64String(winrt::to_hstring(s));winrt::com_array<uint8_t> bytes;CryptographicBuffer::CopyToByteArray(b,bytes);return std::string(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+}
+JsonValue st_gh_request(std::string const& token,std::string const& method,std::string const& path,JsonObject const& payload=nullptr,bool missing=false){
+    using namespace winrt::Windows::Web::Http;
+    using namespace winrt::Windows::Web::Http::Filters;
+    HttpBaseProtocolFilter filter;filter.AllowAutoRedirect(false);filter.CacheControl().WriteBehavior(HttpCacheWriteBehavior::NoCache);
+    HttpClient client(filter);
+    HttpRequestMessage req(HttpMethod(winrt::to_hstring(method)),winrt::Windows::Foundation::Uri(winrt::to_hstring("https://api.github.com"+path)));
+    req.Headers().TryAppendWithoutValidation(L"Authorization",winrt::to_hstring("Bearer "+token));
+    req.Headers().TryAppendWithoutValidation(L"User-Agent",L"core117");
+    req.Headers().TryAppendWithoutValidation(L"Accept",L"application/vnd.github+json");
+    req.Headers().TryAppendWithoutValidation(L"X-GitHub-Api-Version",L"2022-11-28");
+    if(payload)req.Content(HttpStringContent(payload.Stringify(),winrt::Windows::Storage::Streams::UnicodeEncoding::Utf8,L"application/json"));
+    auto pending=client.SendRequestAsync(req);
+    if(pending.wait_for(std::chrono::seconds(30))!=winrt::Windows::Foundation::AsyncStatus::Completed){pending.Cancel();throw std::runtime_error("GitHub request timed out");}
+    auto response=pending.get();auto status=static_cast<int>(response.StatusCode());
+    if(missing&&status==404)return nullptr;
+    st_require(response.IsSuccessStatusCode(),("GitHub HTTP "+std::to_string(status)).c_str());
+    auto raw=response.Content().ReadAsStringAsync().get();st_require(raw.size()<=2*1024*1024,"GitHub response too large");return JsonValue::Parse(raw);
+}
+std::string st_gh_run(JsonObject const& n,std::string const& input,JsonObject const& request){
+    std::string token,repo;bool reset=false;
+    {std::lock_guard<std::mutex> lock(g_studio_mutex);token=g_studio_github_token;repo=g_studio_github_repo;reset=g_studio_github_reset;}
+    st_require(!token.empty()&&st_gh_repo(repo),"Connect GitHub in Settings first");
+    auto action=st_str(n,L"githubAction",L"read"),file=st_str(n,L"githubPath",L"index.html"),root="/repos/"+repo;
+    st_require(st_gh_path(file),"Invalid GitHub path");
+    auto call=[&](std::string const& method,std::string const& path,JsonObject const& body=nullptr,bool missing=false){return st_gh_request(token,method,root+path,body,missing);};
+    auto ref=[&](){return st_str(call("GET","/git/ref/heads/main").GetObject().GetNamedObject(L"object"),L"sha");};
+    if(action=="list"){auto out=winrt::to_string(call("GET","/contents?ref=main").Stringify());st_require(out.size()<=80000,"Directory listing too large");return out;}
+    if(action=="read"){auto data=call("GET","/contents/"+file+"?ref=main").GetObject();st_require(st_str(data,L"type")=="file"&&st_str(data,L"encoding")=="base64","GitHub file is not readable text");auto content=st_unb64(st_str(data,L"content"));st_require(content.size()<=80000,"GitHub input file too large");return content;}
+    auto content=st_prompt(st_str(n,L"prompt",L"{{input}}"),input);
+    if(file.size()>=5&&file.substr(file.size()-5)==".html"){content=st_clean_code(content,"html");st_require(!content.empty(),"Invalid complete HTML; no commit");}
+    st_require(!content.empty()&&content.size()<=320000,"Invalid file content");
+    auto message=st_str(n,L"githubMessage",L"Update from core 117");if(message.empty())message="Update from core 117";st_require(message.size()<=300,"Commit message too long");st_require(!g_studio_stop.load(),"Stopped");
+    if(action=="write"){
+        auto prior=call("GET","/contents/"+file+"?ref=main",nullptr,true);JsonObject body;st_set(body,L"message",message);st_set(body,L"branch","main");st_set(body,L"content",st_b64(content));
+        if(prior){auto o=prior.GetObject();st_require(st_str(o,L"type")=="file","Target is not a file");st_set(body,L"sha",st_str(o,L"sha"));}
+        st_require(!g_studio_stop.load(),"Stopped");return st_str(call("PUT","/contents/"+file,body).GetObject().GetNamedObject(L"commit"),L"sha");
+    }
+    st_require(action=="reset","Unknown GitHub action");st_require(reset&&st_str(request,L"githubResetRepo")==repo&&file=="index.html","Reset requires confirmation for the selected test repository");
+    auto parent=ref();JsonObject entry;st_set(entry,L"path","index.html");st_set(entry,L"mode","100644");st_set(entry,L"type","blob");st_set(entry,L"content",content);
+    JsonArray entries;entries.Append(entry);JsonObject tree;tree.Insert(L"tree",entries);
+    auto treeSha=st_str(call("POST","/git/trees",tree).GetObject(),L"sha");JsonObject commit;st_set(commit,L"message",message);st_set(commit,L"tree",treeSha);JsonArray parents;parents.Append(JsonValue::CreateStringValue(winrt::to_hstring(parent)));commit.Insert(L"parents",parents);
+    auto sha=st_str(call("POST","/git/commits",commit).GetObject(),L"sha");st_require(!g_studio_stop.load()&&ref()==parent,"Branch changed; reset cancelled");JsonObject update;st_set(update,L"sha",sha);st_bool(update,L"force",false);call("PATCH","/git/refs/heads/main",update);return sha;
+}
 struct StudioGraph {
     std::vector<std::string> order;
     std::unordered_map<std::string, JsonObject> nodes;
@@ -136,7 +214,7 @@ StudioGraph st_graph(JsonObject const& w, bool execute) {
         auto n = item.GetObject();
         auto id = st_str(n, L"id"), type = st_str(n, L"type");
         st_require(st_valid_id(id) && !g.nodes.count(id), "Invalid node id");
-        st_require(type == "input" || type == "text" || type == "image" || type == "output",
+        st_require(st_node_type(type),
                    "Invalid node type");
         st_require(st_str(n,L"title").size() <= 320 && st_str(n,L"prompt").size() <= 80000 &&
                    st_str(n,L"model").size() <= 512, "Node text too large");
@@ -145,6 +223,7 @@ StudioGraph st_graph(JsonObject const& w, bool execute) {
         st_require(std::isfinite(x) && std::isfinite(y) && std::abs(x)<=1000000 &&
                    std::abs(y)<=1000000 && std::isfinite(temp) && temp>=0 && temp<=2,
                    "Invalid node parameters");
+        if(type=="audioInput")st_require(st_str(n,L"audio").size()<=4*1024*1024,"Audio input too large");
         if (type == "image") {
             auto steps = n.GetNamedNumber(L"steps",1), seed = n.GetNamedNumber(L"seed",0);
             st_require(steps>=1 && steps<=4 && steps==std::floor(steps) &&
@@ -180,9 +259,9 @@ StudioGraph st_graph(JsonObject const& w, bool execute) {
     for (const auto& id:queue) if (reach.count(id)) {
         g.order.push_back(id);
         auto type=st_str(g.nodes.at(id),L"type");
-        if (type=="text" || type=="image") action=true;
+        if (st_action_type(type)) action=true;
     }
-    if (execute) st_require(action,"Connect an AI action to the trigger");
+    if (execute) st_require(action,"Connect an action to the trigger");
     return g;
 }
 bool st_text_limit(JsonObject const& obj,const wchar_t* name,size_t limit,bool optional=false) {
@@ -214,7 +293,7 @@ void st_validate_runs(JsonArray const& runs) {
             auto key=winrt::to_string(row.Key());
             auto data=winrt::to_string(row.Value().GetString());
             st_require(key.size()==24&&std::all_of(key.begin(),key.end(),[](unsigned char c){return std::isxdigit(c)!=0;})&&
-                data.size()<=4*1024*1024&&data.rfind("iVBORw0KGgo",0)==0,"Invalid image asset");
+                data.size()<=4*1024*1024&&(data.rfind("iVBORw0KGgo",0)==0||data.rfind("UklGR",0)==0),"Invalid media asset");
         }
         if (run.HasKey(L"outputNodes")) {
             auto outputs=run.GetNamedArray(L"outputNodes");
@@ -238,7 +317,7 @@ void st_validate_runs(JsonArray const& runs) {
                 st_require(assets.HasKey(rec.GetNamedString(L"assetId")),"Missing image asset");
             if (rec.HasKey(L"type")) {
                 auto type=st_str(rec,L"type");
-                st_require(type=="input"||type=="text"||type=="image"||type=="output","Invalid result type");
+                st_require(st_node_type(type),"Invalid result type");
             }
         }
     }
@@ -426,7 +505,7 @@ void st_run_workflow(JsonObject const& request) {
         st_set(run,L"batchId",batch); st_num(run,L"batchIndex",i); st_num(run,L"batchTotal",repeat);
         for (const auto& id:g.order) {
             auto n=g.nodes.at(id); auto type=st_str(n,L"type");
-            if ((type=="text"||type=="image")&&g.children.at(id).empty()) {
+            if (st_action_type(type)&&g.children.at(id).empty()) {
                 JsonObject o; st_set(o,L"id",id); st_set(o,L"title",st_str(n,L"title"));
                 st_set(o,L"type",type); outputs.Append(o);
             }
@@ -480,14 +559,34 @@ void st_run_workflow(JsonObject const& request) {
                         if (source&&source.HasKey(L"assetId")) rec.Insert(L"assetId",source.GetNamedValue(L"assetId"));
                     } else if (type=="text") {
                         st_require(!prompt.empty(),"Empty prompt");
-                        auto result=st_chat(st_text_payload(model,prompt,temp),true);
-                        auto answer=st_chat_answer(result);
-                        st_require(!answer.empty(),"Empty model answer");
+                        auto format=st_str(n,L"outputFormat",L"text"),instruction=prompt;
+                        if(format!="text"&&!format.empty())instruction+="\nReturn the complete "+format+" file only, not a patch. For HTML include html, head and body closing tags. For js/python use one fenced code block. No explanation.";
+                        JsonObject result{nullptr};std::string answer;
+                        for(int attempt=0;attempt<(format=="text"||format.empty()?1:3);++attempt){
+                            if(attempt)st_phase("text",model);
+                            result=st_chat(st_text_payload(model,instruction+(attempt?"\nPrevious response was incomplete or invalid. Return the entire valid file.":""),temp),true);
+                            answer=st_clean_code(st_chat_answer(result),format);
+                            auto finish=st_str(result.GetNamedArray(L"choices").GetObjectAt(0),L"finish_reason");
+                            if(!answer.empty()&&(format=="text"||format.empty()||finish!="length"))break;
+                            answer.clear();
+                        }
+                        st_require(!answer.empty(),"Invalid or incomplete model output; no commit");
                         st_set(rec,L"output",answer); st_num(rec,L"http",200);
                         if (result.HasKey(L"usage")) st_num(rec,L"tokens",
                             result.GetNamedObject(L"usage").GetNamedNumber(L"completion_tokens",0));
                         if (result.HasKey(L"studio_budget")) rec.Insert(L"budget",result.GetNamedValue(L"studio_budget"));
                         st_set(rec,L"finish",st_str(result.GetNamedArray(L"choices").GetObjectAt(0),L"finish_reason"));
+                    } else if(type=="github"){
+                        st_set(rec,L"output",st_gh_run(n,input,request));st_num(rec,L"http",200);
+                    } else if(type=="audioInput"){
+                        auto audio=st_str(n,L"audio");st_require(audio.size()<=4*1024*1024&&audio.rfind("UklGR",0)==0,"Import a WAV first");
+                        auto key=st_id();assets.Insert(winrt::to_hstring(key),JsonValue::CreateStringValue(winrt::to_hstring(audio)));st_set(rec,L"assetId",key);
+                    } else if(type=="stt"||type=="tts"){
+                        JsonObject audioRequest;st_set(audioRequest,L"mode",type);st_set(audioRequest,L"language",st_str(n,L"language",L"en"));
+                        if(type=="stt"){st_require(source&&source.HasKey(L"assetId"),"Connect a WAV audio input");auto encoded=st_str(assets,source.GetNamedString(L"assetId").c_str());st_require(encoded.rfind("UklGR",0)==0,"Expected WAV audio");st_set(audioRequest,L"audio",encoded);}
+                        else st_set(audioRequest,L"text",prompt);
+                        auto result=st_audio_result(audioRequest);st_set(rec,L"output",st_str(result,L"text"));
+                        if(type=="tts"){auto encoded=st_str(result,L"audio");st_require(encoded.size()<=4*1024*1024&&encoded.rfind("UklGR",0)==0,"Workflow audio must be WAV and under 3 MiB");auto key=st_id();assets.Insert(winrt::to_hstring(key),JsonValue::CreateStringValue(winrt::to_hstring(encoded)));st_set(rec,L"assetId",key);}
                     } else if (type=="image") {
                         auto image=st_image(prompt,steps,seed,model); auto key=st_id();
                         assets.Insert(winrt::to_hstring(key),JsonValue::CreateStringValue(winrt::to_hstring(image)));
@@ -1055,7 +1154,7 @@ void st_run_pull(JsonObject const& request) {
     st_require(size<=kStudioModelMax,"Model exceeds the 4.6 GB limit");
     st_download(*entry);
 }
-void st_run_audio(JsonObject const& request) {
+JsonObject st_audio_result(JsonObject const& request) {
     auto mode=st_str(request,L"mode");
     auto lang=st_str(request,L"language",L"fr");
     JsonObject result;
@@ -1128,8 +1227,9 @@ void st_run_audio(JsonObject const& request) {
         throw std::runtime_error("Whisper requires the Unified package");
         #endif
     } else throw std::runtime_error("Invalid audio mode");
-    st_write("studio-audio.json",result,12*1024*1024);
+    return result;
 }
+void st_run_audio(JsonObject const& request){auto result=st_audio_result(request);st_write("studio-audio.json",result,12*1024*1024);}
 void st_worker(std::string body) {
     std::string error;
     try {
@@ -1238,7 +1338,18 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
             std::lock_guard<std::mutex> lock(g_studio_mutex);
             st_init_locked();
             if (action=="status") out=remote?st_remote_pull_status_locked():st_status_locked();
-            else if (action=="prefs") {
+            else if(action=="githubStatus"||action=="githubConnect"||action=="githubDisconnect"){
+                st_require(!remote,"GitHub configuration is local only");
+                if(action!="githubStatus")st_require(!g_studio_busy.load(),"Studio is running");
+                if(action=="githubConnect"){
+                    auto token=st_str(request,L"token"),repo=st_str(request,L"repo");
+                    st_require(st_gh_repo(repo)&&token.size()>=20&&token.size()<=512&&std::regex_match(token,std::regex("[A-Za-z0-9_]+")),"Invalid GitHub token or repository");
+                    auto info=st_gh_request(token,"GET","/repos/"+repo).GetObject();st_require(st_str(info,L"full_name")==repo,"Repository name must match GitHub exactly");
+                    auto reset=request.GetNamedBoolean(L"allowReset",false);st_require(!reset||st_str(request,L"confirmRepo")==repo,"Confirm the dedicated test repository");
+                    g_studio_github_token=token;g_studio_github_repo=repo;g_studio_github_reset=reset;
+                }else if(action=="githubDisconnect"){g_studio_github_token.clear();g_studio_github_repo.clear();g_studio_github_reset=false;}
+                JsonObject data;st_bool(data,L"connected",!g_studio_github_token.empty());st_set(data,L"repo",g_studio_github_repo);st_bool(data,L"allowReset",g_studio_github_reset);out.Insert(L"data",data);
+            } else if (action=="prefs") {
                 auto prefs=st_read("studio-preferences.json");
                 out.Insert(L"data",prefs?prefs:JsonObject());
             } else if (action=="prefsSave") {
