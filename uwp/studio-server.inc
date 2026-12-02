@@ -647,14 +647,14 @@ bool st_hf_file(const std::string& value) {
     return value.size()<=200 && std::regex_match(value,std::regex(
         R"([A-Za-z0-9][A-Za-z0-9._-]*\.gguf)",std::regex::icase)) &&
         value.find("..")==std::string::npos &&
-        !std::regex_search(value,std::regex(R"(mmproj|projector|-[0-9]+-of-[0-9]+)",std::regex::icase));
+        !std::regex_search(value,std::regex(R"((?:^|[_.-])(?:draft(?:model)?|speculative|speculator|mtp|eagle[0-9]*|medusa|adapter|lora|qlora|mmproj|projector|vision[-_]?tower|tokenizer|embedding)(?:[_.-]|$)|-[0-9]+-of-[0-9]+)",std::regex::icase));
 }
 bool st_hex(std::string const& value,size_t size) {
     return value.size()==size && std::all_of(value.begin(),value.end(),[](char c) {
         return (c>='0'&&c<='9')||(c>='a'&&c<='f');
     });
 }
-std::string st_hf_get(std::string const& path,bool redirect=false) {
+std::string st_hf_get(std::string const& path,bool redirect=false,std::string* next_cursor=nullptr) {
     using namespace winrt::Windows::Web::Http;
     using namespace winrt::Windows::Web::Http::Filters;
     using namespace winrt::Windows::Storage::Streams;
@@ -670,6 +670,23 @@ std::string st_hf_get(std::string const& path,bool redirect=false) {
     }
     auto response=pending.get();
     st_require(response.IsSuccessStatusCode(),"Hugging Face refused the request");
+    if (next_cursor) {
+        next_cursor->clear();
+        for (auto const& header:response.Headers()) {
+            auto key=winrt::to_string(header.Key());
+            std::transform(key.begin(),key.end(),key.begin(),[](unsigned char ch){return static_cast<char>(std::tolower(ch));});
+            if (key!="link") continue;
+            const auto links=winrt::to_string(header.Value());
+            static const std::regex next_link(R"LINK(<https://huggingface\.co/api/models\?([^>]*)>\s*;\s*rel="?next"?)LINK");
+            std::smatch link;
+            if (std::regex_search(links,link,next_link)) {
+                const auto query=link[1].str();
+                static const std::regex cursor_re(R"((?:^|&)cursor=([A-Za-z0-9_%+=/-]{1,2048})(?:&|$))");
+                std::smatch match;
+                if (std::regex_search(query,match,cursor_re)) *next_cursor=match[1].str();
+            }
+        }
+    }
     auto input=response.Content().ReadAsInputStreamAsync().get();
     std::string bytes;
     Buffer buffer(32768);
@@ -692,7 +709,7 @@ bool st_hf_public(JsonObject const& obj) {
     auto gated=obj.GetNamedValue(L"gated",JsonValue::CreateBooleanValue(false));
     return gated.ValueType()==JsonValueType::Boolean && !gated.GetBoolean();
 }
-JsonArray st_hf_search(JsonObject const& request) {
+JsonArray st_hf_search(JsonObject const& request,std::string& next) {
     auto query=st_str(request,L"query");
     const bool image=st_str(request,L"category")=="image";
     if (image&&query.empty()) query="sd-turbo";
@@ -700,8 +717,12 @@ JsonArray st_hf_search(JsonObject const& request) {
     auto encoded=winrt::to_string(winrt::Windows::Foundation::Uri::EscapeComponent(winrt::to_hstring(query)));
     auto sort=st_str(request,L"sort",L"downloads");
     st_require(sort=="downloads"||sort=="lastModified","Invalid sort");
-    auto raw=JsonArray::Parse(winrt::to_hstring(st_hf_get(
-        std::string(image?"/api/models?filter=onnx&pipeline_tag=text-to-image":"/api/models?filter=gguf&pipeline_tag=text-generation")+"&limit=50&direction=-1&sort="+sort+"&search="+encoded)));
+    auto cursor=st_str(request,L"cursor");
+    st_require(cursor.empty()||std::regex_match(cursor,std::regex(R"([A-Za-z0-9_%+=/-]{1,2048})")),"Invalid pagination cursor");
+    auto path=std::string(image?"/api/models?filter=onnx&pipeline_tag=text-to-image":"/api/models?filter=gguf")+
+        "&limit="+(image?"6":"12")+"&direction=-1&sort="+sort+"&search="+encoded;
+    if (!cursor.empty()) path+="&cursor="+cursor;
+    auto raw=JsonArray::Parse(winrt::to_hstring(st_hf_get(path,false,&next)));
     JsonArray rows;
     for (auto const& value:raw) {
         auto obj=value.GetObject();
@@ -711,9 +732,32 @@ JsonArray st_hf_search(JsonObject const& request) {
         st_set(row,L"repo",id);
         st_num(row,L"downloads",obj.GetNamedNumber(L"downloads",0));
         st_num(row,L"likes",obj.GetNamedNumber(L"likes",0));
+        st_set(row,L"date",st_str(obj,L"lastModified"));
         rows.Append(row);
     }
     return rows;
+}
+JsonObject st_hf_modalities(JsonObject const& obj) {
+    JsonObject result; JsonArray inputs,outputs;
+    bool image=false,audio=false,video=false;
+    const auto task=st_str(obj,L"pipeline_tag");
+    image=task=="image-text-to-text"; audio=task=="audio-text-to-text";
+    for (auto const& tag:obj.GetNamedArray(L"tags",JsonArray())) {
+        if (tag.ValueType()!=JsonValueType::String) continue;
+        auto name=winrt::to_string(tag.GetString());
+        image=image||name=="image-text-to-text"; audio=audio||name=="audio-text-to-text";
+        video=video||name=="video-text-to-text";
+    }
+    for (auto const& value:obj.GetNamedArray(L"siblings",JsonArray())) {
+        auto name=st_str(value.GetObject(),L"rfilename");
+        if (std::regex_search(name,std::regex(R"((?:^|[/_.-])(?:mmproj|projector)(?:[/_.-]|$))",std::regex::icase))) image=true;
+    }
+    inputs.Append(JsonValue::CreateStringValue(L"text"));
+    if (image) inputs.Append(JsonValue::CreateStringValue(L"image"));
+    if (audio) inputs.Append(JsonValue::CreateStringValue(L"audio"));
+    if (video) inputs.Append(JsonValue::CreateStringValue(L"video"));
+    outputs.Append(JsonValue::CreateStringValue(L"text"));
+    result.Insert(L"inputs",inputs);result.Insert(L"outputs",outputs);return result;
 }
 JsonArray st_hf_files(std::string const& repo) {
     st_require(st_hf_repo(repo),"Invalid Hugging Face repository");
@@ -722,6 +766,9 @@ JsonArray st_hf_files(std::string const& repo) {
     auto revision=st_str(obj,L"sha");
     st_require(st_hex(revision,40),"Missing immutable repository revision");
     JsonArray rows;
+    const auto task=st_str(obj,L"pipeline_tag");
+    if (!task.empty()&&task!="text-generation"&&task!="text2text-generation"&&task!="image-text-to-text"&&task!="audio-text-to-text"&&task!="any-to-any") return rows;
+    auto modalities=st_hf_modalities(obj);
     for (auto const& value:obj.GetNamedArray(L"siblings",JsonArray())) {
         auto file=value.GetObject();
         auto name=st_str(file,L"rfilename");
@@ -734,6 +781,7 @@ JsonArray st_hf_files(std::string const& repo) {
         st_set(row,L"id","hf-"+sha.substr(0,32));
         st_set(row,L"repo",repo); st_set(row,L"filename",name);
         st_set(row,L"revision",revision); st_set(row,L"sha256",sha);
+        row.Insert(L"modalities",modalities);st_set(row,L"date",st_str(obj,L"lastModified"));st_num(row,L"downloads",obj.GetNamedNumber(L"downloads",0));
         st_num(row,L"size_bytes",bytes);
         st_bool(row,L"pullable",bytes<=static_cast<double>(kStudioModelMax));
         st_bool(row,L"installed",::xllama::IsModelProvisioned(winrt::to_hstring("hf-"+sha.substr(0,32)).c_str(),
@@ -823,23 +871,28 @@ JsonArray st_catalogue() {
     auto bundled=::xllama::LoadModelManifest(&trust,false);
     auto all=::xllama::LoadModelManifest();
     JsonArray rows;
+    auto imported=st_read("studio-models.json");
     for (auto const& e:all) {
         auto id=::xllama::wstring_to_utf8(e.name);
         auto kind=::xllama::wstring_to_utf8(e.kind);
         auto role=::xllama::wstring_to_utf8(e.role);
-        if (kind!="diffusion"&&!::xllama::role_is_chat(role)) continue;
+        const bool chat=::xllama::role_is_chat(role), image=kind=="diffusion";
         uint64_t size=0; std::vector<std::wstring> files;
         for (auto const& f:e.files) {size+=f.approx_bytes;files.push_back(f.filename);}
         bool installed=::xllama::IsModelProvisioned(e.name,files);
         auto* entry=::xllama::FindManifestEntry(bundled,e.name);
-        bool image=kind=="diffusion";
-        bool pullable=entry && pull_entry_loads_as_bundled(*entry,all) &&
+        if (!image&&!chat&&!installed) continue;
+        bool pullable=(image||chat)&&entry && pull_entry_loads_as_bundled(*entry,all) &&
             (image ? id==::xllama::diffusion::kDiffusionModel :
              ::xllama::api_pull_model_allowed(pull_descriptor(*entry,trust)));
         JsonObject row;
         st_set(row,L"id",id); st_set(row,L"display",::xllama::wstring_to_utf8(e.display));
         st_set(row,L"kind",kind); st_set(row,L"role",role);
-        st_set(row,L"category",image?"image":"conversation");
+        st_set(row,L"category",image?"image":chat?"conversation":role);
+        if (imported) for (auto const& value:imported.GetNamedArray(L"models",JsonArray())) {
+            auto model=value.GetObject();
+            if (st_str(model,L"name")==id&&model.HasKey(L"modalities")) {row.Insert(L"modalities",model.GetNamedObject(L"modalities"));break;}
+        }
         st_set(row,L"source",id.rfind("hf-",0)==0?"huggingface":"catalogue");
         st_num(row,L"size_bytes",static_cast<double>(size));
         st_num(row,L"n_ctx",::xllama::catalogue_n_ctx(e.n_ctx,kind=="gguf"));
@@ -906,6 +959,7 @@ void st_hf_import(JsonObject const& request) {
     st_set(model,L"name",id); st_set(model,L"display",::xllama::wstring_to_utf8(entry.display));
     st_set(model,L"kind","gguf"); st_set(model,L"hf_base_url",::xllama::wstring_to_utf8(entry.hf_base_url));
     st_set(model,L"model_name",repo); st_num(model,L"n_ctx",entry.n_ctx);
+    if (selected.HasKey(L"modalities")) model.Insert(L"modalities",selected.GetNamedObject(L"modalities"));
     st_set(pin,L"filename",filename); st_set(pin,L"sha256",sha); st_num(pin,L"approx_bytes",static_cast<double>(size));
     files.Append(pin);model.Insert(L"files",files);
     st_download(entry,true);
@@ -1152,7 +1206,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req) {
         auto request=JsonObject::Parse(winrt::to_hstring(req.body));
         auto action=st_str(request,L"action");
         if (action=="hfSearch"||action=="hfFiles"||action=="catalogue"||action=="audioResult") {
-            if (action=="hfSearch") out.Insert(L"data",st_hf_search(request));
+            if (action=="hfSearch") {std::string next;out.Insert(L"data",st_hf_search(request,next));st_set(out,L"next",next);}
             else if (action=="hfFiles") out.Insert(L"data",st_str(request,L"category")=="image"?st_hf_image_files(st_str(request,L"repo")):st_hf_files(st_str(request,L"repo")));
             else if (action=="catalogue") out.Insert(L"data",st_catalogue());
             else {auto result=st_read("studio-audio.json"); if (result) out.Insert(L"data",result);else out.Insert(L"data",JsonValue::CreateNullValue());}
