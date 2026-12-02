@@ -143,7 +143,6 @@ std::string st_clean_code(std::string answer,std::string const& format){
 std::string st_prompt(std::string prompt,std::string const& input);
 JsonObject st_audio_result(JsonObject const& request);
 std::string g_studio_github_token,g_studio_github_repo;
-bool g_studio_github_reset=false;
 bool st_gh_repo(std::string const& s){return s.size()<=180&&s.find("..")==std::string::npos&&std::regex_match(s,std::regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"));}
 bool st_gh_path(std::string const& s){return !s.empty()&&s.size()<=240&&s.front()!='/'&&s.back()!='/'&&s.find("..")==std::string::npos&&s.find("//")==std::string::npos&&std::regex_match(s,std::regex("[A-Za-z0-9_./-]+"));}
 bool st_gh_auto(JsonObject const& n){return n.GetNamedBoolean(L"githubAuto",true);}
@@ -169,8 +168,12 @@ JsonObject st_gh_bundle(std::string answer){
         auto html=st_clean_code(answer,"html");if(html.empty())return nullptr;
         JsonObject f;st_set(f,L"path","index.html");st_set(f,L"content",html);JsonArray files;files.Append(f);obj=JsonObject();obj.Insert(L"files",files);
     }
-    if(obj.Size()!=1||!obj.HasKey(L"files")||obj.GetNamedValue(L"files").ValueType()!=JsonValueType::Array)return nullptr;
-    auto files=obj.GetNamedArray(L"files");if(!files.Size()||files.Size()>8)return nullptr;
+    if(!obj.HasKey(L"files")||obj.GetNamedValue(L"files").ValueType()!=JsonValueType::Array)return nullptr;
+    if(obj.Size()>(obj.HasKey(L"delete")?2u:1u))return nullptr;
+    if(obj.HasKey(L"delete")&&obj.GetNamedValue(L"delete").ValueType()!=JsonValueType::Array)return nullptr;
+    if(!obj.HasKey(L"delete"))obj.Insert(L"delete",JsonArray());
+    auto files=obj.GetNamedArray(L"files"),deletions=obj.GetNamedArray(L"delete");
+    if(files.Size()+deletions.Size()>8)return nullptr;
     std::unordered_set<std::string> names;size_t total=0;
     for(auto const& item:files){
         if(item.ValueType()!=JsonValueType::Object)return nullptr;auto f=item.GetObject();
@@ -180,6 +183,12 @@ JsonObject st_gh_bundle(std::string answer){
         total+=v.size();if(total>160000)return nullptr;
         if((key.size()>=5&&key.substr(key.size()-5)==".html")||(key.size()>=4&&key.substr(key.size()-4)==".htm")){auto html=st_clean_code(v,"html");if(html.empty())return nullptr;st_set(f,L"content",html);}
         if(key.size()>=5&&key.substr(key.size()-5)==".json"){JsonValue value{nullptr};if(!JsonValue::TryParse(winrt::to_hstring(v),value))return nullptr;}
+    }
+    for(auto const& item:deletions){
+        if(item.ValueType()!=JsonValueType::String)return nullptr;
+        auto p=winrt::to_string(item.GetString()),key=p;
+        std::transform(key.begin(),key.end(),key.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+        if(!st_gh_source(p)||!names.insert(key).second)return nullptr;
     }
     for(auto const& p:names)for(auto const& q:names)if(p!=q&&q.rfind(p+"/",0)==0)return nullptr;
     return obj;
@@ -211,19 +220,16 @@ JsonValue st_gh_request(std::string const& token,std::string const& method,std::
     st_require(response.IsSuccessStatusCode(),("GitHub HTTP "+std::to_string(status)).c_str());
     auto raw=response.Content().ReadAsStringAsync().get();st_require(raw.size()<=2*1024*1024,"GitHub response too large");return JsonValue::Parse(raw);
 }
-std::string st_gh_run(JsonObject const& n,std::string const& input,JsonObject const& request,JsonObject const& rec,JsonObject const& source,size_t readBudget,std::string const& nextPrompt){
-    std::string token,repo;bool reset=false;
-    {std::lock_guard<std::mutex> lock(g_studio_mutex);token=g_studio_github_token;repo=g_studio_github_repo;reset=g_studio_github_reset;}
+std::string st_gh_run(JsonObject const& n,std::string const& input,JsonObject const& rec,JsonObject const& source,size_t readBudget,std::string const& nextPrompt){
+    std::string token,repo;
+    {std::lock_guard<std::mutex> lock(g_studio_mutex);token=g_studio_github_token;repo=g_studio_github_repo;}
     st_require(!token.empty()&&st_gh_repo(repo),"Connect GitHub in Settings first");
     st_require(st_str(n,L"githubRepo")==repo,"GitHub node repository differs from the connected repository. Check the node settings.");
-    auto action=st_str(n,L"githubAction",L"read"),file=st_str(n,L"githubPath",L"index.html"),root="/repos/"+repo;
-    const bool automatic=st_gh_auto(n);
-    if(!automatic)st_require(st_gh_path(file),"Invalid GitHub path");
+    auto action=st_str(n,L"githubAction",L"read"),root="/repos/"+repo;
+    st_require(st_gh_auto(n)&&(action=="read"||action=="write"),"Legacy GitHub node: choose Read project or Write files again");
     auto call=[&](std::string const& method,std::string const& path,JsonObject const& body=nullptr,bool missing=false){st_require(!g_studio_stop.load(),"Stopped");return st_gh_request(token,method,root+path,body,missing);};
     auto ref=[&](){return st_str(call("GET","/git/ref/heads/main").GetObject().GetNamedObject(L"object"),L"sha");};
-    if(!automatic&&action=="list"){auto out=winrt::to_string(call("GET","/contents?ref=main").Stringify());st_require(out.size()<=80000,"Directory listing too large");return out;}
-    if(!automatic&&action=="read"){auto data=call("GET","/contents/"+file+"?ref=main").GetObject();st_require(st_str(data,L"type")=="file"&&st_str(data,L"encoding")=="base64","GitHub file is not readable text");auto content=st_unb64(st_str(data,L"content"));st_require(content.size()<=80000,"GitHub input file too large");return content;}
-    if(automatic&&(action=="read"||action=="list"||action=="write")){
+    {
         auto parent=ref();
         auto base=st_str(call("GET","/git/commits/"+parent).GetObject().GetNamedObject(L"tree"),L"sha");
         auto tree=call("GET","/git/trees/"+base+"?recursive=1").GetObject();
@@ -241,7 +247,6 @@ std::string st_gh_run(JsonObject const& n,std::string const& input,JsonObject co
             return p.find('/')==std::string::npos?3:4;
         };
         std::sort(paths.begin(),paths.end(),[&](auto const& x,auto const& y){return rank(x)!=rank(y)?rank(x)<rank(y):x<y;});
-        if(action=="list"){JsonArray names;for(auto const& p:paths){if(names.Size()>=200)break;names.Append(JsonValue::CreateStringValue(winrt::to_hstring(p)));}return winrt::to_string(names.Stringify());}
         if(action=="read"){
             JsonObject project,snapshot;JsonArray files,omitted,included;
             st_set(project,L"repository",repo);project.Insert(L"files",files);project.Insert(L"omitted",omitted);st_set(snapshot,L"repo",repo);st_set(snapshot,L"sha",parent);snapshot.Insert(L"included",included);
@@ -253,37 +258,30 @@ std::string st_gh_run(JsonObject const& n,std::string const& input,JsonObject co
                 }
                 if(!added&&omitted.Size()<40&&used+p.size()+8<=readBudget){omitted.Append(JsonValue::CreateStringValue(winrt::to_hstring(p)));used+=p.size()+8;}
             }
-            st_num(project,L"omittedCount",static_cast<double>(paths.size()-files.Size()));st_require(files.Size()>0,"No complete source file fits the next model context. Select a larger context or manual read.");rec.Insert(L"githubSnapshot",snapshot);return winrt::to_string(project.Stringify());
+            st_num(project,L"omittedCount",static_cast<double>(paths.size()-files.Size()));st_require(files.Size()>0||paths.empty(),"No complete source file fits the next model context. Select a larger context.");rec.Insert(L"githubSnapshot",snapshot);return winrt::to_string(project.Stringify());
         }
         auto bundle=st_gh_bundle(input.empty()?st_str(n,L"prompt"):input);st_require(bundle!=nullptr,"Invalid file bundle; no commit");
         std::unordered_set<std::string> readPaths;bool fromRead=false;
         if(source&&source.HasKey(L"githubSnapshot")){auto snapshot=source.GetNamedObject(L"githubSnapshot");st_require(st_str(snapshot,L"repo")==repo&&st_str(snapshot,L"sha")==parent,"Repository changed since reading; rerun workflow");fromRead=true;for(auto const& x:snapshot.GetNamedArray(L"included"))readPaths.insert(winrt::to_string(x.GetString()));}
-        JsonArray changes,changedPaths;
+        JsonArray changes,changedPaths,deletedPaths;
         for(auto const& item:bundle.GetNamedArray(L"files")){auto f=item.GetObject();auto p=st_str(f,L"path");auto prior=existing.find(p);
             if(prior!=existing.end()){st_require(st_str(prior->second,L"type")=="blob"&&st_str(prior->second,L"mode")!="120000","Cannot replace directory, symlink or submodule");st_require(!fromRead||readPaths.count(p)!=0,"Cannot overwrite file omitted from snapshot");}
             for(size_t slash=p.find('/');slash!=std::string::npos;slash=p.find('/',slash+1)){auto ancestor=existing.find(p.substr(0,slash));st_require(ancestor==existing.end()||st_str(ancestor->second,L"type")=="tree","Cannot replace parent file");}
             JsonObject entry;st_set(entry,L"path",p);st_set(entry,L"mode",prior!=existing.end()&&st_str(prior->second,L"mode")=="100755"?"100755":"100644");st_set(entry,L"type","blob");st_set(entry,L"content",st_str(f,L"content"));changes.Append(entry);changedPaths.Append(JsonValue::CreateStringValue(winrt::to_hstring(p)));
         }
-        JsonObject newTree;newTree.Insert(L"tree",changes);st_set(newTree,L"base_tree",base);auto treeSha=st_str(call("POST","/git/trees",newTree).GetObject(),L"sha");JsonObject summary;summary.Insert(L"files",changedPaths);
+        for(auto const& item:bundle.GetNamedArray(L"delete")){
+            auto p=winrt::to_string(item.GetString());auto prior=existing.find(p);
+            st_require(fromRead&&readPaths.count(p)!=0&&prior!=existing.end(),"Deletion requires a file read from the current project snapshot");
+            st_require(st_str(prior->second,L"type")=="blob"&&st_str(prior->second,L"mode")!="120000","Cannot delete directory, symlink or submodule");
+            JsonObject entry;st_set(entry,L"path",p);st_set(entry,L"mode",st_str(prior->second,L"mode"));st_set(entry,L"type","blob");entry.Insert(L"sha",JsonValue::CreateNullValue());changes.Append(entry);deletedPaths.Append(item);
+        }
+        JsonObject summary;summary.Insert(L"files",changedPaths);summary.Insert(L"deleted",deletedPaths);
+        if(!changes.Size()){st_set(summary,L"commit",parent);st_bool(summary,L"changed",false);return winrt::to_string(summary.Stringify());}
+        JsonObject newTree;newTree.Insert(L"tree",changes);st_set(newTree,L"base_tree",base);auto treeSha=st_str(call("POST","/git/trees",newTree).GetObject(),L"sha");
         if(treeSha==base){st_set(summary,L"commit",parent);st_bool(summary,L"changed",false);return winrt::to_string(summary.Stringify());}
-        auto message=st_str(n,L"githubMessage",L"Update from core 117");if(message.empty())message="Update from core 117";st_require(message.size()<=300,"Commit message too long");JsonObject commit;st_set(commit,L"message",message);st_set(commit,L"tree",treeSha);JsonArray parents;parents.Append(JsonValue::CreateStringValue(winrt::to_hstring(parent)));commit.Insert(L"parents",parents);
+        auto message="core 117: "+std::to_string(changedPaths.Size())+" file(s) added/updated, "+std::to_string(deletedPaths.Size())+" deleted";JsonObject commit;st_set(commit,L"message",message);st_set(commit,L"tree",treeSha);JsonArray parents;parents.Append(JsonValue::CreateStringValue(winrt::to_hstring(parent)));commit.Insert(L"parents",parents);
         auto sha=st_str(call("POST","/git/commits",commit).GetObject(),L"sha");st_require(ref()==parent,"Branch changed; no commit published");JsonObject update;st_set(update,L"sha",sha);st_bool(update,L"force",false);call("PATCH","/git/refs/heads/main",update);st_set(summary,L"commit",sha);st_bool(summary,L"changed",true);return winrt::to_string(summary.Stringify());
     }
-    if(action=="reset")file="index.html";
-    auto content=st_prompt(st_str(n,L"prompt",L"{{input}}"),input);
-    if(file.size()>=5&&file.substr(file.size()-5)==".html"){content=st_clean_code(content,"html");st_require(!content.empty(),"Invalid complete HTML; no commit");}
-    st_require(!content.empty()&&content.size()<=320000,"Invalid file content");
-    auto message=st_str(n,L"githubMessage",L"Update from core 117");if(message.empty())message="Update from core 117";st_require(message.size()<=300,"Commit message too long");st_require(!g_studio_stop.load(),"Stopped");
-    if(action=="write"){
-        auto prior=call("GET","/contents/"+file+"?ref=main",nullptr,true);JsonObject body;st_set(body,L"message",message);st_set(body,L"branch","main");st_set(body,L"content",st_b64(content));
-        if(prior){auto o=prior.GetObject();st_require(st_str(o,L"type")=="file","Target is not a file");st_set(body,L"sha",st_str(o,L"sha"));}
-        st_require(!g_studio_stop.load(),"Stopped");return st_str(call("PUT","/contents/"+file,body).GetObject().GetNamedObject(L"commit"),L"sha");
-    }
-    st_require(action=="reset","Unknown GitHub action");st_require(reset&&st_str(request,L"githubResetRepo")==repo&&file=="index.html","Reset requires confirmation for the selected test repository");
-    auto parent=ref();JsonObject entry;st_set(entry,L"path","index.html");st_set(entry,L"mode","100644");st_set(entry,L"type","blob");st_set(entry,L"content",content);
-    JsonArray entries;entries.Append(entry);JsonObject tree;tree.Insert(L"tree",entries);
-    auto treeSha=st_str(call("POST","/git/trees",tree).GetObject(),L"sha");JsonObject commit;st_set(commit,L"message",message);st_set(commit,L"tree",treeSha);JsonArray parents;parents.Append(JsonValue::CreateStringValue(winrt::to_hstring(parent)));commit.Insert(L"parents",parents);
-    auto sha=st_str(call("POST","/git/commits",commit).GetObject(),L"sha");st_require(!g_studio_stop.load()&&ref()==parent,"Branch changed; reset cancelled");JsonObject update;st_set(update,L"sha",sha);st_bool(update,L"force",false);call("PATCH","/git/refs/heads/main",update);return sha;
 }
 struct StudioGraph {
     std::vector<std::string> order;
@@ -597,7 +595,7 @@ void st_run_workflow(JsonObject const& request) {
     auto w=st_find(lib.GetNamedArray(L"workflows"),st_str(request,L"workflowId"));
     st_require(w!=nullptr,"Unknown workflow");
     auto g=st_graph(w,true);
-    {std::lock_guard<std::mutex> lock(g_studio_mutex);for(auto const& id:g.order){auto n=g.nodes.at(id);if(st_str(n,L"type")!="github")continue;st_require(!g_studio_github_token.empty()&&st_str(n,L"githubRepo")==g_studio_github_repo,"Connect the GitHub repository selected in each node");if(st_str(n,L"githubAction")=="reset")st_require(g_studio_github_reset&&st_str(request,L"githubResetRepo")==g_studio_github_repo,"Reset not confirmed");}}
+    {std::lock_guard<std::mutex> lock(g_studio_mutex);for(auto const& id:g.order){auto n=g.nodes.at(id);if(st_str(n,L"type")!="github")continue;st_require(!g_studio_github_token.empty()&&st_str(n,L"githubRepo")==g_studio_github_repo,"Connect the GitHub repository selected in each node");auto action=st_str(n,L"githubAction",L"read");st_require(st_gh_auto(n)&&(action=="read"||action=="write"),"Legacy GitHub node: choose Read project or Write files again");}}
     auto repeat=request.GetNamedNumber(L"repeat",1);
     st_require(repeat==1||repeat==2||repeat==5||repeat==10||repeat==20||repeat==25,
                "Invalid repeat count");
@@ -675,13 +673,13 @@ void st_run_workflow(JsonObject const& request) {
                         st_require(!prompt.empty(),"Empty prompt");
                         auto format=st_str(n,L"outputFormat",L"text"),instruction=prompt;
                         for(auto const& child:g.children.at(id)){auto next=g.nodes.at(child);if(st_str(next,L"type")=="github"&&st_gh_auto(next)&&st_str(next,L"githubAction")=="write")format="files";}
-                        if(format=="files")instruction+="\nReturn only JSON: {\"files\":[{\"path\":\"relative/name.ext\",\"content\":\"complete file contents\"}]}. Choose names automatically. Up to 8 source files. For an existing project, include only changed or new files, never files omitted from the snapshot. No patches, no explanation. Keep code compact.";
+                        if(format=="files")instruction+="\nReturn only JSON: {\"files\":[{\"path\":\"relative/name.ext\",\"content\":\"complete file contents\"}],\"delete\":[]}. Choose names automatically. Up to 8 file operations total. Include only new or modified complete files in files. Put exact paths in delete ONLY when their removal is explicitly needed and they were provided in the project snapshot. Never delete or overwrite omitted files. All other files are preserved. No patches, no explanation. Keep code compact.";
                         else if(format!="text"&&!format.empty())instruction+="\nReturn the complete "+format+" file only, not a patch. For HTML include html, head and body closing tags. For js/python use one fenced code block. No explanation.";
                         st_set(rec,L"requestPrompt",instruction);
                         JsonObject result{nullptr};std::string answer;
                         for(int attempt=0;attempt<(format=="text"||format.empty()?1:3);++attempt){
                             if(attempt)st_phase("text",model);
-                            auto payload=st_text_payload(model,instruction+(attempt?"\nPrevious response was incomplete or invalid. Return the entire valid file.":""),temp);st_apply_reasoning_budget(payload,n,model);result=st_chat(payload,true);
+                            auto payload=st_text_payload(model,instruction+(attempt?"\nPrevious response was incomplete or invalid. Return the complete valid output in the requested format.":""),temp);st_apply_reasoning_budget(payload,n,model);result=st_chat(payload,true);
                             if(format=="files"){auto bundle=st_gh_bundle(st_chat_answer(result));answer=bundle?winrt::to_string(bundle.Stringify()):"";}
                             else answer=st_clean_code(st_chat_answer(result),format);
                             auto finish=st_str(result.GetNamedArray(L"choices").GetObjectAt(0),L"finish_reason");
@@ -698,7 +696,7 @@ void st_run_workflow(JsonObject const& request) {
                     } else if(type=="github"){
                         size_t budget=12000;std::string nextPrompt;
                         for(auto const& child:g.children.at(id)){auto next=g.nodes.at(child);if(st_str(next,L"type")!="text")continue;nextPrompt+=" "+st_str(next,L"prompt");auto nextModel=st_str(next,L"model");if(nextModel.empty())nextModel=default_model;auto descriptor=st_model(nextModel);if(descriptor){auto ctx=static_cast<int>(descriptor.GetNamedNumber(L"n_ctx",2048));auto limit=std::max(256,ctx*3/2-600-static_cast<int>(st_str(next,L"prompt").size()));budget=std::min(budget,static_cast<size_t>(limit));}}
-                        st_set(rec,L"model","GitHub");st_set(rec,L"requestPrompt",st_str(n,L"githubAction")+" "+st_str(n,L"githubRepo")+"/main/"+(st_gh_auto(n)?"[automatic]":st_str(n,L"githubPath")));st_set(rec,L"output",st_gh_run(n,input,request,rec,source,budget,nextPrompt));st_num(rec,L"http",200);
+                        st_set(rec,L"model","GitHub");st_set(rec,L"requestPrompt",st_str(n,L"githubAction")+" "+st_str(n,L"githubRepo")+"/main/"+(st_gh_auto(n)?"[automatic]":st_str(n,L"githubPath")));st_set(rec,L"output",st_gh_run(n,input,rec,source,budget,nextPrompt));st_num(rec,L"http",200);
                     } else if(type=="audioInput"){
                         auto audio=st_str(n,L"audio");st_require(audio.size()<=4*1024*1024&&audio.rfind("UklGR",0)==0,"Import a WAV first");
                         auto key=st_id();assets.Insert(winrt::to_hstring(key),JsonValue::CreateStringValue(winrt::to_hstring(audio)));st_set(rec,L"assetId",key);
@@ -1467,10 +1465,9 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
                     auto token=st_str(request,L"token"),repo=st_str(request,L"repo");
                     st_require(st_gh_repo(repo)&&token.size()>=20&&token.size()<=512&&std::regex_match(token,std::regex("[A-Za-z0-9_]+")),"Invalid GitHub token or repository");
                     auto info=st_gh_request(token,"GET","/repos/"+repo).GetObject();st_require(st_str(info,L"full_name")==repo,"Repository name must match GitHub exactly");
-                    auto reset=request.GetNamedBoolean(L"allowReset",false);st_require(!reset||st_str(request,L"confirmRepo")==repo,"Confirm the dedicated test repository");
-                    g_studio_github_token=token;g_studio_github_repo=repo;g_studio_github_reset=reset;
-                }else if(action=="githubDisconnect"){g_studio_github_token.clear();g_studio_github_repo.clear();g_studio_github_reset=false;}
-                JsonObject data;st_bool(data,L"connected",!g_studio_github_token.empty());st_set(data,L"repo",g_studio_github_repo);st_bool(data,L"allowReset",g_studio_github_reset);out.Insert(L"data",data);
+                    g_studio_github_token=token;g_studio_github_repo=repo;
+                }else if(action=="githubDisconnect"){g_studio_github_token.clear();g_studio_github_repo.clear();}
+                JsonObject data;st_bool(data,L"connected",!g_studio_github_token.empty());st_set(data,L"repo",g_studio_github_repo);out.Insert(L"data",data);
             } else if (action=="prefs") {
                 auto prefs=st_read("studio-preferences.json");
                 out.Insert(L"data",prefs?prefs:JsonObject());
