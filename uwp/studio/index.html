@@ -1278,6 +1278,7 @@ controls=function(){studioBaseControls();audioControls();$('imageGenerate').disa
   studioPrefs=(await studioApi('prefs')).data||{};studioPrefsReady=true;
   if(studioPrefs.language==='fr'||studioPrefs.language==='en')uiSetLanguage(studioPrefs.language);
   await oldConnect();await refreshGithub().catch(()=>{});await studioApply(await studioApi('status'),true);await refreshCatalog();await loadAudioResult();
+  if(location.hash==='#workflow')setMode('workflow');else if(location.hash==='#connectors'){setMode('settings');setConfigTab('connectors')}
  }catch(e){err(networkError(e));setMode('settings')}
  setInterval(studioPoll,650)
 })();
