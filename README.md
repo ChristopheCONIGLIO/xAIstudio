@@ -40,7 +40,7 @@ Requires an Xbox Series console in **Developer Mode**, a computer or phone on th
 The new workflow runner is served by the Xbox itself. From core 117 remote, use **Open Xbox workflows** to access it. It is not the legacy browser-only workflow engine.
 
 1. Create a dedicated, disposable test repository with an existing `main` branch (initialise with a README). Generate a fine-grained PAT restricted to that repository, with Contents read/write.
-2. On the console-hosted interface, open Settings → Connectors. Enter the exact `owner/repository` and PAT. The token is retained in process memory until disconnect or app restart. Use a trusted private network; the console interface uses HTTP and is not authenticated.
+2. On the console-hosted interface, use the **Connectors** header shortcut or Settings → Connectors. Enter `owner/repository` and the PAT, then click Connect GitHub. The Xbox checks repository access and reads the main branch; a private repository is supported. A successful connection confirms read access, not write access. Run Hello World to verify writes. The token is retained in process memory until disconnect or app restart. Use a trusted private network; the console interface uses HTTP and is not authenticated.
 3. Click **Add 2 GitHub test workflows**. The templates do not run automatically.
 4. Run **GitHub 1 — Hello World** (once). It writes `core117-hello.html` without removing other files.
 5. Run **GitHub 2 — Create and improve**. Choose a working local model with enough context. The first AI block creates a compact game, GitHub commits the files, reads the project back, the second AI block revises it, and GitHub commits the changes. Inspect Runs for the commit SHA, changed and deleted paths, and errors.

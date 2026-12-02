@@ -143,6 +143,7 @@ std::string st_clean_code(std::string answer,std::string const& format){
 std::string st_prompt(std::string prompt,std::string const& input);
 JsonObject st_audio_result(JsonObject const& request);
 std::string g_studio_github_token,g_studio_github_repo;
+bool g_studio_github_connecting=false;
 bool st_gh_repo(std::string const& s){return s.size()<=180&&s.find("..")==std::string::npos&&std::regex_match(s,std::regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"));}
 bool st_gh_path(std::string const& s){return !s.empty()&&s.size()<=240&&s.front()!='/'&&s.back()!='/'&&s.find("..")==std::string::npos&&s.find("//")==std::string::npos&&std::regex_match(s,std::regex("[A-Za-z0-9_./-]+"));}
 bool st_gh_auto(JsonObject const& n){return n.GetNamedBoolean(L"githubAuto",true);}
@@ -217,8 +218,18 @@ JsonValue st_gh_request(std::string const& token,std::string const& method,std::
     if(pending.wait_for(std::chrono::seconds(30))!=winrt::Windows::Foundation::AsyncStatus::Completed){pending.Cancel();throw std::runtime_error("GitHub request timed out");}
     auto response=pending.get();auto status=static_cast<int>(response.StatusCode());
     if(missing&&status==404)return nullptr;
-    st_require(response.IsSuccessStatusCode(),("GitHub HTTP "+std::to_string(status)).c_str());
-    auto raw=response.Content().ReadAsStringAsync().get();st_require(raw.size()<=2*1024*1024,"GitHub response too large");return JsonValue::Parse(raw);
+    if(!response.IsSuccessStatusCode()){
+        std::string reason="GitHub HTTP "+std::to_string(status);
+        if(status==401)reason+=": invalid or expired token.";
+        else if(status==403)reason+=": permission denied or API rate limit. Check repository access and Contents: Read and write.";
+        else if(status==404)reason+=": repository or resource not found, or token cannot access it.";
+        else if(status==409)reason+=": repository is empty or has a conflicting change.";
+        else if(status==422)reason+=": GitHub rejected the request. Check branch and file changes.";
+        throw std::runtime_error(reason);
+    }
+    auto reading=response.Content().ReadAsStringAsync();
+    if(reading.wait_for(std::chrono::seconds(5))!=winrt::Windows::Foundation::AsyncStatus::Completed){reading.Cancel();throw std::runtime_error("GitHub response timed out");}
+    auto raw=reading.get();st_require(raw.size()<=2*1024*1024,"GitHub response too large");return JsonValue::Parse(raw);
 }
 std::string st_gh_run(JsonObject const& n,std::string const& input,JsonObject const& rec,JsonObject const& source,size_t readBudget,std::string const& nextPrompt){
     std::string token,repo;
@@ -1454,20 +1465,43 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
             else if (action=="hfFiles") out.Insert(L"data",st_str(request,L"category")=="image"?st_hf_image_files(st_str(request,L"repo")):st_hf_files(st_str(request,L"repo")));
             else if (action=="catalogue") out.Insert(L"data",st_catalogue());
             else {auto result=st_read("studio-audio.json"); if (result) out.Insert(L"data",result);else out.Insert(L"data",JsonValue::CreateNullValue());}
+        } else if(action=="githubConnect"){
+            st_require(!remote,"GitHub configuration requires the Xbox-hosted interface");
+            auto token=st_str(request,L"token"),repo=st_str(request,L"repo");
+            st_require(st_gh_repo(repo),"Enter the repository as owner/name");
+            st_require(token.size()>=20&&token.size()<=512&&std::regex_match(token,std::regex("[A-Za-z0-9_]+")),"Invalid GitHub personal access token");
+            {
+                std::lock_guard<std::mutex> lock(g_studio_mutex);
+                st_require(!g_studio_busy.load(),"Xbox is busy. Stop the current task first.");
+                st_require(!g_studio_github_connecting,"GitHub connection already in progress");
+                g_studio_github_connecting=true;
+            }
+            try{
+                auto info=st_gh_request(token,"GET","/repos/"+repo).GetObject();
+                auto canonical=st_str(info,L"full_name");
+                st_require(st_gh_repo(canonical),"GitHub returned an invalid repository name");
+                auto lower=[](std::string v){std::transform(v.begin(),v.end(),v.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});return v;};
+                st_require(lower(canonical)==lower(repo),"GitHub repository name mismatch");
+                auto mainRef=st_gh_request(token,"GET","/repos/"+canonical+"/git/ref/heads/main",nullptr,true);
+                st_require(mainRef!=nullptr,"Cannot read main branch. Initialize the repository with a README and grant Contents: Read and write.");
+                st_require(st_str(mainRef.GetObject().GetNamedObject(L"object"),L"sha").size()==40,"Invalid main branch response");
+                std::lock_guard<std::mutex> lock(g_studio_mutex);
+                g_studio_github_token=token;g_studio_github_repo=canonical;g_studio_github_connecting=false;
+                JsonObject data;st_bool(data,L"connected",true);st_set(data,L"repo",canonical);out.Insert(L"data",data);
+            }catch(...){
+                std::lock_guard<std::mutex> lock(g_studio_mutex);g_studio_github_connecting=false;throw;
+            }
         } else {
             std::lock_guard<std::mutex> lock(g_studio_mutex);
             st_init_locked();
             if (action=="status") out=remote?st_remote_pull_status_locked():st_status_locked();
-            else if(action=="githubStatus"||action=="githubConnect"||action=="githubDisconnect"){
-                st_require(!remote,"GitHub configuration is local only");
-                if(action!="githubStatus")st_require(!g_studio_busy.load(),"Studio is running");
-                if(action=="githubConnect"){
-                    auto token=st_str(request,L"token"),repo=st_str(request,L"repo");
-                    st_require(st_gh_repo(repo)&&token.size()>=20&&token.size()<=512&&std::regex_match(token,std::regex("[A-Za-z0-9_]+")),"Invalid GitHub token or repository");
-                    auto info=st_gh_request(token,"GET","/repos/"+repo).GetObject();st_require(st_str(info,L"full_name")==repo,"Repository name must match GitHub exactly");
-                    g_studio_github_token=token;g_studio_github_repo=repo;
-                }else if(action=="githubDisconnect"){g_studio_github_token.clear();g_studio_github_repo.clear();}
-                JsonObject data;st_bool(data,L"connected",!g_studio_github_token.empty());st_set(data,L"repo",g_studio_github_repo);out.Insert(L"data",data);
+            else if(action=="githubStatus"||action=="githubDisconnect"){
+                st_require(!remote,"GitHub configuration requires the Xbox-hosted interface");
+                if(action=="githubDisconnect"){
+                    st_require(!g_studio_busy.load()&&!g_studio_github_connecting,"Xbox is busy");
+                    g_studio_github_token.clear();g_studio_github_repo.clear();
+                }
+                JsonObject data;st_bool(data,L"connected",!g_studio_github_token.empty());st_set(data,L"repo",g_studio_github_repo);st_bool(data,L"connecting",g_studio_github_connecting);out.Insert(L"data",data);
             } else if (action=="prefs") {
                 auto prefs=st_read("studio-preferences.json");
                 out.Insert(L"data",prefs?prefs:JsonObject());
@@ -1535,7 +1569,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
                 st_require(!g_studio_busy.load(),"Studio is running");
                 st_remove_import(request);
             } else if (action=="start") {
-                st_require(!g_studio_busy.load(),"Studio is running");
+                st_require(!g_studio_busy.load()&&!g_studio_github_connecting,"Xbox is busy or checking GitHub connection");
                 auto kind=st_str(request,L"kind");
                 st_require(kind=="workflow"||kind=="chat"||kind=="image"||kind=="pull"||kind=="audio","Unknown job");
                 if (kind=="workflow"&&request.HasKey(L"data")) {
