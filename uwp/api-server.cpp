@@ -1081,7 +1081,7 @@ std::string write_tool_proposal(::xllama::GenerateParams gp, const ::xllama::Too
 // schema lives in the template's system prefix, so a pinned plain-chat prefix would be wrong.
 std::string handle_tool_proposal_locked(const ::xllama::ApiRequestFields& fields,
                                         ::xllama::ToolRequest& request, ::xllama::Session* session,
-                                        const std::string& model, bool thinking,
+                                        const std::string& model, bool thinking, int reasoning_budget,
                                         bool model_is_coding, int policy_n_ctx, int n_predict,
                                         const ::xllama::SamplingOverrides& model_sampling,
                                         ::xllama::ApiActivity::Ticket& ticket, const char*& status,
@@ -1107,6 +1107,7 @@ std::string handle_tool_proposal_locked(const ::xllama::ApiRequestFields& fields
     ::xllama::GenerateParams gp;
     gp.reuse_kv = false;
     gp.n_predict = n_predict;
+    gp.reasoning_budget = reasoning_budget;
     fill_sampling(fields, model_sampling, gp);
     ::xllama::ToolTemplateFit fit;
     try {
@@ -1183,9 +1184,10 @@ std::string handle_tool_proposal_locked(const ::xllama::ApiRequestFields& fields
 std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const std::string& body,
                                const char*& status, ::xllama::ApiActivity::Ticket& ticket,
                                StreamSocket const& socket, bool stream, ChatResponse& response,
-                               const ::xllama::OllamaRequest* native, bool thinking,
+                               const ::xllama::OllamaRequest* native, const ::xllama::ReasoningDecision& reasoning,
                                std::atomic<bool>* studio_abort = nullptr,
                                std::function<void(std::string_view, std::string_view)> studio_progress = {}) {
+    const bool thinking = reasoning.thinking;
     // A tool proposal is parsed here and executed by the client. This process
     // does not run tools. Plain chat (no schema, empty tools, tool_choice none)
     // stays on ChatFormat below. A native transcript that replays tool calls
@@ -1303,6 +1305,17 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
             status = "400 Bad Request";
             return openai_error_json(sampling_error);
         }
+        if (reasoning.budget != ::xllama::kReasoningBudgetOff) {
+            if (::xllama::Session::backend_for(sp) != ::xllama::Backend::LlamaCpp) {
+                status = "400 Bad Request";
+                return openai_error_json(::xllama::kOrtReasoningBudgetError,
+                    ::xllama::kReasoningBudgetUnsupportedCode, reasoning.budget_param);
+            }
+            if (const auto error=::xllama::reasoning_budget_room_error(reasoning.budget,n_predict);!error.empty()) {
+                status="400 Bad Request";
+                return openai_error_json(std::string(reasoning.budget_param)+" "+error,"invalid_value",reasoning.budget_param);
+            }
+        }
         if (proposal && ::xllama::Session::backend_for(sp) != ::xllama::Backend::LlamaCpp) {
             status = "400 Bad Request";
             return openai_error_json(
@@ -1357,11 +1370,12 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
                 return openai_error_json(loaded_limit.error);
             }
             n_predict = loaded_limit.value;
+            if(const auto error=::xllama::reasoning_budget_room_error(reasoning.budget,n_predict);!error.empty()) {status="400 Bad Request";return openai_error_json(std::string(reasoning.budget_param)+" "+error,"invalid_value",reasoning.budget_param);}
         }
     }
 
     if (proposal)
-        return handle_tool_proposal_locked(fields, request, session, model, thinking,
+        return handle_tool_proposal_locked(fields, request, session, model, thinking, reasoning.budget,
                                            model_is_coding, policy_n_ctx, n_predict, model_sampling,
                                            ticket, status, socket, stream, response);
 
@@ -1379,6 +1393,7 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
     // Validated above, before the model load: the budget below needs to know how
     // much room the reply asks for.
     gp.n_predict = n_predict;
+    gp.reasoning_budget = reasoning.budget;
 
     // Same budget as the chat UI, same primitive, same tokenizer: the oldest
     // messages[] entries are dropped until the prompt plus the requested reply fit
@@ -1652,6 +1667,7 @@ std::string models_json() {
         const bool chat = ::xllama::role_is_chat(m.role);
         m.reasoning = ::xllama::model_is_thinking(id);
         m.reasoning_control = chat && ::xllama::model_supports_reasoning_control(id);
+        m.reasoning_budget = chat && m.kind == "gguf" && ::xllama::model_supports_reasoning_budget(id);
         m.tools = m.kind == "gguf" && chat && gguf_model_renders_tools(id);
         // What a chat request that sets no sampling field gets for this model.
         m.has_sampling = chat && m.kind != "diffusion";
@@ -2695,7 +2711,7 @@ void handle_connection(StreamSocket const& socket, uint64_t generation) {
                 try {
                     json =
                         handle_chat_locked(fields, body, status, ticket, socket, stream, response,
-                                           native ? &*native : nullptr, reasoning.thinking);
+                                           native ? &*native : nullptr, reasoning);
                     // Native Ollama errors are {"error":"<text>"}.
                     if (native && status[0] != '2' && !json.empty())
                         json = ollama_error_json(error_text(json));

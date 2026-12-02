@@ -474,6 +474,20 @@ JsonObject st_text_payload(std::string const& model,std::string_view prompt,doub
     p.Insert(L"messages",messages);
     return p;
 }
+void st_apply_reasoning_budget(JsonObject const& payload,JsonObject const& settings,std::string const& model){
+    auto budget=settings.GetNamedNumber(L"reasoningBudget",-1);
+    st_require(std::isfinite(budget)&&budget>=-1&&budget<=32768&&std::floor(budget)==budget,"Invalid reasoning budget");
+    if(budget<0)return;
+    auto descriptor=st_model(model);
+    if(!descriptor)return;
+    auto caps=descriptor.GetNamedObject(L"capabilities",JsonObject());
+    if(!caps.GetNamedBoolean(L"reasoning_budget",false))return;
+    if(!caps.GetNamedBoolean(L"reasoning",false)){
+        if(!caps.GetNamedBoolean(L"reasoning_control",false))return;
+        st_set(payload,L"reasoning_effort","low");
+    }
+    st_num(payload,L"reasoning_budget_tokens",budget);
+}
 JsonObject st_chat(JsonObject const& payload, bool progress) {
     st_bool(payload,L"stream",false);
     auto model=st_str(payload,L"model");
@@ -489,6 +503,7 @@ JsonObject st_chat(JsonObject const& payload, bool progress) {
     }
     for (int attempt=0;attempt<3;++attempt) {
         st_require(!g_studio_stop.load(),"Stopped");
+        if(payload.HasKey(L"reasoning_budget_tokens")&&payload.GetNamedNumber(L"reasoning_budget_tokens",-1)>=0&&payload.HasKey(L"max_tokens"))st_num(payload,L"reasoning_budget_tokens",std::min(payload.GetNamedNumber(L"reasoning_budget_tokens"),std::max(0.0,payload.GetNamedNumber(L"max_tokens")-1)));
         const auto body=winrt::to_string(payload.Stringify());
         const auto fields=::xllama::ApiRequestFields::parse(body);
         st_require(fields.ok(),"Invalid chat request");
@@ -511,7 +526,7 @@ JsonObject st_chat(JsonObject const& payload, bool progress) {
             {
                 const KeepAliveAtEnd keep{response};
                 json=handle_chat_locked(fields,body,status,ticket,StreamSocket{nullptr},false,
-                    response,nullptr,reasoning.thinking,&g_studio_stop,
+                    response,nullptr,reasoning,&g_studio_stop,
                     progress ? std::function<void(std::string_view,std::string_view)>(st_progress)
                              : std::function<void(std::string_view,std::string_view)>{});
             }
@@ -666,7 +681,7 @@ void st_run_workflow(JsonObject const& request) {
                         JsonObject result{nullptr};std::string answer;
                         for(int attempt=0;attempt<(format=="text"||format.empty()?1:3);++attempt){
                             if(attempt)st_phase("text",model);
-                            result=st_chat(st_text_payload(model,instruction+(attempt?"\nPrevious response was incomplete or invalid. Return the entire valid file.":""),temp),true);
+                            auto payload=st_text_payload(model,instruction+(attempt?"\nPrevious response was incomplete or invalid. Return the entire valid file.":""),temp);st_apply_reasoning_budget(payload,n,model);result=st_chat(payload,true);
                             if(format=="files"){auto bundle=st_gh_bundle(st_chat_answer(result));answer=bundle?winrt::to_string(bundle.Stringify()):"";}
                             else answer=st_clean_code(st_chat_answer(result),format);
                             auto finish=st_str(result.GetNamedArray(L"choices").GetObjectAt(0),L"finish_reason");
@@ -796,6 +811,7 @@ void st_run_session(JsonObject const& request,std::string const& type) {
         auto temperature=request.GetNamedNumber(L"temperature",.3);
         st_require(std::isfinite(temperature)&&temperature>=0&&temperature<=2,"Invalid temperature");
         auto p=st_text_payload(model,prompt,temperature);
+        st_apply_reasoning_budget(p,request,model);
         JsonArray context;
         auto system=st_str(request,L"system");
         st_require(system.size()<=80000,"System prompt too large");
