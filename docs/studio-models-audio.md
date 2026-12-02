@@ -10,3 +10,6 @@
 - Validation pending: C++/UWP compile, live API, downloading, audio and reconnect on Xbox. Browser JS syntax checked only.
 
 - Remote V42–V44 library port: sticky Add column, responsive table, labelled Model library header, installed inventory, modality tags in Conversation. Imported GGUF modality metadata is kept in the Xbox manifest. Pagination checks 12 text or 6 image repositories per page and verifies at most three concurrently. Windows build and console validation pending.
+
+## Remote model library
+The restricted `/api/studio-models` endpoint exposes the complete model catalogue including diffusion. Remote installation and file verification require a pairing code generated in the same-origin Xbox Connection settings; only its SHA-256 is stored on the Xbox. The token authorizes pull/status/hfFiles only, never sessions, workflows or arbitrary URLs. A new code invalidates the old one. Keep the LAN private (HTTP is not encrypted). The image generation API accepts an installed diffusion model ID. GGUF auxiliary DFlash/iMatrix names are excluded; server still verifies revision, SHA-256 and size. Runtime validation remains necessary. One row per quantization, no selector.

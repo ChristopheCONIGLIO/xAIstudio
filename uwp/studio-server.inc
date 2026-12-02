@@ -647,7 +647,8 @@ bool st_hf_file(const std::string& value) {
     return value.size()<=200 && std::regex_match(value,std::regex(
         R"([A-Za-z0-9][A-Za-z0-9._-]*\.gguf)",std::regex::icase)) &&
         value.find("..")==std::string::npos &&
-        !std::regex_search(value,std::regex(R"((?:^|[_.-])(?:draft(?:model)?|speculative|speculator|mtp|eagle[0-9]*|medusa|adapter|lora|qlora|mmproj|projector|vision[-_]?tower|tokenizer|embedding)(?:[_.-]|$)|-[0-9]+-of-[0-9]+)",std::regex::icase));
+        !std::regex_search(value,std::regex(R"(^(?:imatrix|importance[-_]?matrix)(?:[_.-]|$))",std::regex::icase)) &&
+        !std::regex_search(value,std::regex(R"((?:^|[_.-])(?:draft(?:[-_]?model)?|dflash[0-9]*|dspark[0-9]*|speculative|speculator|mtp|eagle[0-9]*|medusa|adapter|lora|qlora|mmproj|projector|vision[-_]?tower|tokenizer|embedding)(?:[_.-]|$)|-[0-9]+-of-[0-9]+)",std::regex::icase));
 }
 bool st_hex(std::string const& value,size_t size) {
     return value.size()==size && std::all_of(value.begin(),value.end(),[](char c) {
@@ -776,7 +777,7 @@ JsonArray st_hf_files(std::string const& repo) {
         auto lfs=file.GetNamedObject(L"lfs",JsonObject());
         auto sha=st_str(lfs,L"sha256");
         double bytes=file.GetNamedNumber(L"size",0);
-        if (!st_hex(sha,64)||!std::isfinite(bytes)||bytes<=0||bytes!=std::floor(bytes)) continue;
+        if (!st_hex(sha,64)||!std::isfinite(bytes)||bytes<50000000||bytes>static_cast<double>(kStudioModelMax)||bytes!=std::floor(bytes)) continue;
         JsonObject row;
         st_set(row,L"id","hf-"+sha.substr(0,32));
         st_set(row,L"repo",repo); st_set(row,L"filename",name);
@@ -894,6 +895,9 @@ JsonArray st_catalogue() {
             if (st_str(model,L"name")==id&&model.HasKey(L"modalities")) {row.Insert(L"modalities",model.GetNamedObject(L"modalities"));break;}
         }
         st_set(row,L"source",id.rfind("hf-",0)==0?"huggingface":"catalogue");
+        st_set(row,L"model_name",::xllama::wstring_to_utf8(e.model_name));
+        for (auto const& f:e.files) if (f.filename.size()>5&&f.filename.substr(f.filename.size()-5)==L".gguf") {st_set(row,L"filename",::xllama::wstring_to_utf8(f.filename));break;}
+        st_bool(row,L"trustedCatalogue",entry&&pull_entry_loads_as_bundled(*entry,all));
         st_num(row,L"size_bytes",static_cast<double>(size));
         st_num(row,L"n_ctx",::xllama::catalogue_n_ctx(e.n_ctx,kind=="gguf"));
         st_bool(row,L"installed",installed);
@@ -1198,13 +1202,44 @@ JsonObject st_status_locked() {
     } else out.Insert(L"job",JsonValue::CreateNullValue());
     return out;
 }
-void studio_handle(StreamSocket const& socket,HttpRequest const& req) {
+JsonObject st_remote_pull_status_locked() {
+    JsonObject result;
+    st_bool(result,L"busy",g_studio_busy.load());
+    if (g_studio_job&&st_str(g_studio_job,L"kind")=="pull") {
+        JsonObject job;
+        for (auto const* key:{L"id",L"kind",L"status",L"phase",L"model",L"error",L"completed",L"total"})
+            if (g_studio_job.HasKey(key)) job.Insert(key,g_studio_job.GetNamedValue(key));
+        result.Insert(L"job",job);
+    } else result.Insert(L"job",JsonValue::CreateNullValue());
+    return result;
+}
+void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote=false) {
     JsonObject out;
     const char* status="200 OK";
     try {
-        st_require(req.method=="POST" && req.studio_request,"Same-origin studio request required");
+        if (remote&&req.method=="GET") {
+            out.Insert(L"data",st_catalogue());
+            st_num(out,L"remoteVersion",1);st_bool(out,L"ok",true);
+            write_response(socket,"200 OK",winrt::to_string(out.Stringify()));
+            return;
+        }
+        st_require(req.method=="POST" && (remote||req.studio_request),"Same-origin studio request required");
         auto request=JsonObject::Parse(winrt::to_hstring(req.body));
         auto action=st_str(request,L"action");
+        if (remote) {
+            auto token=st_str(request,L"token");
+            auto pair=st_read("studio-remote-pair.json");
+            st_require(st_hex(token,48)&&pair&&st_sha256(token)==st_str(pair,L"hash"),"Remote pairing required");
+            request.Remove(L"token");
+            st_require(action=="hfFiles"||action=="status"||(action=="start"&&st_str(request,L"kind")=="pull"),"Remote action not allowed");
+        }
+        if (!remote&&action=="remotePair") {
+            std::lock_guard<std::mutex> lock(g_studio_mutex);
+            auto token=st_id()+st_id(); JsonObject pair;
+            st_set(pair,L"hash",st_sha256(token));st_write("studio-remote-pair.json",pair,2048);
+            st_set(out,L"token",token);st_bool(out,L"ok",true);
+            st_send(socket,"200 OK","application/json; charset=utf-8",winrt::to_string(out.Stringify()));return;
+        }
         if (action=="hfSearch"||action=="hfFiles"||action=="catalogue"||action=="audioResult") {
             if (action=="hfSearch") {std::string next;out.Insert(L"data",st_hf_search(request,next));st_set(out,L"next",next);}
             else if (action=="hfFiles") out.Insert(L"data",st_str(request,L"category")=="image"?st_hf_image_files(st_str(request,L"repo")):st_hf_files(st_str(request,L"repo")));
@@ -1213,7 +1248,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req) {
         } else {
             std::lock_guard<std::mutex> lock(g_studio_mutex);
             st_init_locked();
-            if (action=="status") out=st_status_locked();
+            if (action=="status") out=remote?st_remote_pull_status_locked():st_status_locked();
             else if (action=="prefs") {
                 auto prefs=st_read("studio-preferences.json");
                 out.Insert(L"data",prefs?prefs:JsonObject());
@@ -1297,9 +1332,9 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req) {
                 st_set(g_studio_job,L"sessionId",st_str(request,L"sessionId"));
                 st_set(g_studio_job,L"workflowId",st_str(request,L"workflowId"));
                 g_studio_stop.store(false); g_studio_busy.store(true);
-                try { std::thread(st_worker,req.body).detach(); }
+                try { std::thread(st_worker,winrt::to_string(request.Stringify())).detach(); }
                 catch (...) {g_studio_busy.store(false); g_studio_job=nullptr; throw;}
-                out=st_status_locked();
+                out=remote?st_remote_pull_status_locked():st_status_locked();
             } else if (action=="stop") {
                 if (g_studio_busy.load()&&st_str(g_studio_job,L"kind")!="pull"&&st_str(g_studio_job,L"kind")!="audio") {
                     g_studio_stop.store(true);
@@ -1317,5 +1352,6 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req) {
     } catch (...) {
         status="500 Internal Server Error"; st_bool(out,L"ok",false); st_set(out,L"error","Studio server error");
     }
-    st_send(socket,status,"application/json; charset=utf-8",winrt::to_string(out.Stringify()));
+    if (remote) write_response(socket,status,winrt::to_string(out.Stringify()));
+    else st_send(socket,status,"application/json; charset=utf-8",winrt::to_string(out.Stringify()));
 }

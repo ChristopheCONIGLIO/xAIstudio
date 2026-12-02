@@ -2513,6 +2513,10 @@ void handle_connection(StreamSocket const& socket, uint64_t generation) {
             studio_serve_asset(socket, req.path);
             return;
         }
+        if (req.path == "/api/studio-models") {
+            studio_handle(socket,req,true);
+            return;
+        }
         if (req.path == "/studio") {
             studio_handle(socket, req);
             return;
@@ -2810,7 +2814,19 @@ void handle_connection(StreamSocket const& socket, uint64_t generation) {
             const char* status = "200 OK";
             std::string json;
             try {
-                json = handle_images_locked(req.body, status);
+                JsonObject image_request=JsonObject::Parse(winrt::to_hstring(req.body));
+                auto model=st_str(image_request,L"model",winrt::to_hstring(::xllama::diffusion::kDiffusionModel).c_str());
+                auto manifest=::xllama::LoadModelManifest();
+                auto* entry=::xllama::FindManifestEntry(manifest,::xllama::utf8_to_wstring(model));
+                if (!entry||entry->kind!=L"diffusion") {
+                    status="400 Bad Request";json=openai_error_json("Unsupported image model");
+                } else {
+                    std::vector<std::wstring> files;
+                    for (auto const& f:entry->files) files.push_back(f.filename);
+                    if (!::xllama::IsModelProvisioned(entry->name,files)) {
+                        status="400 Bad Request";json=openai_error_json("Image model is not installed");
+                    } else json=handle_images_locked(req.body,status,nullptr,model);
+                }
             } catch (...) {
                 const ::xllama::ApiFailureReply failure = reply_for_current_exception(
                     "images", "malformed request body", "image generation failed");
