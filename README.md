@@ -14,7 +14,8 @@ No external inference service is required. The console hosts the interface, runs
 | --- | --- |
 | **Conversation** | Chat with installed language models, stream responses and manage your history. |
 | **Image** | Generate images locally with SD-Turbo, with optional quality and seed settings. |
-| **Workflow** | Connect text and image generation blocks on a visual canvas, then run or repeat the graph. |
+| **Audio** | Local speech recognition and synthesis. |
+| **Workflow** | Connect text, image, GitHub and WAV audio blocks, then run or repeat the graph. |
 | **Runs** | Inspect workflow calls, outputs and execution details. |
 
 Import compatible models directly from the web settings. Conversations, images, workflows and execution results are saved on the Xbox. A running workflow does not require the browser to remain open; the Xbox app must stay active.
@@ -33,6 +34,20 @@ Requires an Xbox Series console in **Developer Mode**, a computer or phone on th
 [Installation guide](docs/install-release.md) · [Using core 117](docs/using-the-app.md)
 
 **Security:** the local API starts automatically and does not require authentication. Use only a trusted LAN; do not expose the port to the internet.
+
+## GitHub and audio workflow prototype
+
+The new workflow runner is served by the Xbox itself. From core 117 remote, use **Open Xbox workflows** to access it. It is not the legacy browser-only workflow engine.
+
+1. Create a dedicated, disposable test repository with an existing `main` branch (initialise with a README). Generate a fine-grained PAT restricted to that repository, with Contents read/write.
+2. On the console-hosted interface, open Settings → Connectors. Enter the exact `owner/repository` and PAT. The token is retained in process memory until disconnect or app restart. Use a trusted private network; the console interface uses HTTP and is not authenticated.
+3. Enable reset only for the test repository. Click **Add 2 GitHub test workflows**. The templates do not run automatically.
+4. Run **GitHub 1 — Hello World** (once). The reset requires confirmation; it replaces the main tree with index.html in one non-force commit, retaining Git history.
+5. Run **GitHub 2 — Create and improve**. Choose a working local model with enough context. The first AI block creates a compact HTML game, GitHub writes and reads it back, the second AI block revises it, and GitHub commits the revised file. Inspect the Runs panel for SHA and errors.
+
+HTML output is checked for a complete document, and surrounding text or a single fenced block is removed. JSON is parsed; JS/Python require a single fenced block (not a language syntax check). Structured output is retried up to three times when invalid; downstream blocks do not execute after failure. This does not guarantee working generated code. No force pushes are used. Repo selection is pinned per GitHub node.
+
+For audio, connect Trigger → Audio input → Speech to text → Conversation → Text to speech. WAV uploads and generated WAV workflow assets are limited to 3 MiB; Whisper transcription is limited to 30 seconds. Audio can be played/downloaded from Runs. The workspace has a shared 24 MiB quota; repeated audio runs may fill it. These new workflow features require a new Unified package and console verification.
 
 ## Project status
 
