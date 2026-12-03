@@ -753,9 +753,15 @@ void st_run_workflow(JsonObject const& request) {
                                 break;
                             }
                             failure=finish=="length"?"Token budget reached before a complete file was accepted":raw.empty()?"Model returned an empty answer":"Model output could not be parsed as complete project files";
-                            auto wide=winrt::to_hstring(raw);
-                            st_set(rec,L"rawOutput",winrt::to_string(wide.substr(0,std::min<uint32_t>(wide.size(),32000u))));
-                            st_bool(rec,L"rawOutputTruncated",wide.size()>32000u);
+                            auto wide=::xllama::utf8_to_wstring(raw);
+                            const bool truncated=wide.size()>32000u;
+                            if(truncated){
+                                size_t count=32000u;
+                                if(wide[count-1]>=0xD800&&wide[count-1]<=0xDBFF)--count;
+                                wide.resize(count);
+                            }
+                            st_set(rec,L"rawOutput",::xllama::wstring_to_utf8(wide));
+                            st_bool(rec,L"rawOutputTruncated",truncated);
                             answer.clear();
                         }
                         st_require(!answer.empty(),(failure+"; no commit").c_str());
