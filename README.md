@@ -57,6 +57,20 @@ For audio, connect Trigger → Audio input → Speech to text → Conversation �
 
 Conversation settings and workflow text nodes expose a reasoning token budget on supported GGUF models (-1 = unlimited/default; 0 = close the thinking block as soon as possible). The budget is inside the reply token limit and may be reduced to fit. Whisper transcription now retries poor or repetitive decodes within its time budget, based on upstream xllama #1094. These ports require fresh Xbox validation.
 
+## Developer Lab
+
+Open **Settings → General → Developer Lab** to launch the separate Xbox-hosted
+benchmark page. It runs one GGUF at a time, checks memory before allocation,
+tries context sizes up to 32,768 and records short-generation metrics. CPU is
+tested first; GPU comparison is limited to the known LFM 1.2B and Qwen Coder
+3B candidates. The lab does not alter the regular model catalogue and cleans
+only its own temporary downloads. It checkpoints every trial and skips the
+interrupted model when Core 117 restarts. Stop is cooperative; a current
+network download may need to finish. JSON, CSV and Markdown exports are
+available on the separate page. Full-context stability and console behaviour
+remain to be validated. No claim is made that a short generation fills the
+allocated context or that GPU offload raises the UWP memory limit.
+
 ## Project status
 
 Early Developer Mode project. The first embedded web studio has been exercised on Xbox Series X; the latest interface revisions remain subject to a fresh console build and test. Models run one task at a time; speed and compatibility depend on the selected model and console resources.

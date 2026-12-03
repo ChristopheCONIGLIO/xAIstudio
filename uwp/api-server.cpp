@@ -2525,7 +2525,7 @@ void handle_connection(StreamSocket const& socket, uint64_t generation) {
         }
 
         if (req.method == "GET" && (req.path == "/" || req.path == "/index.html" ||
-                                    req.path == "/favicon.svg")) {
+                                    req.path == "/favicon.svg" || req.path == "/developer-lab")) {
             studio_serve_asset(socket, req.path);
             return;
         }
@@ -2971,6 +2971,9 @@ void start_server(int requested_port) {
         }
         ::xllama::log_output("[xllama] api: listening on 0.0.0.0:" + std::to_string(port) +
                              " (OpenAI-compat /v1/chat/completions)\n");
+        #ifndef XLLAMA_STORE_SKU
+        lab_resume_on_start();
+        #endif
     } catch (winrt::hresult_error const& e) {
         char buf[256];
         snprintf(buf, sizeof(buf), "[xllama] api: listener bind failed 0x%08X\n",

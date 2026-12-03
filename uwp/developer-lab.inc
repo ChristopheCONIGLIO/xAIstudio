@@ -1,0 +1,363 @@
+// Developer Lab: private, bounded, restartable GGUF benchmark.
+#ifndef XLLAMA_STORE_SKU
+constexpr const char* kLabFile = "studio-developer-lab.json";
+constexpr size_t kLabQuota = 2 * 1024 * 1024;
+constexpr int kLabContexts[] = {512, 1024, 2048, 4096, 8192, 16384, 32768};
+struct LabModel { const char* repo; const char* file; bool gpu; };
+constexpr LabModel kLabModels[] = {
+    {"LiquidAI/LFM2.5-350M-GGUF", "LFM2.5-350M-QAD-Q4_0.gguf", false},
+    {"Qwen/Qwen2.5-Coder-3B-Instruct-GGUF", "qwen2.5-coder-3b-instruct-q4_k_m.gguf", true},
+    {"bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF", "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf", false},
+    {"bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF", "Qwen_Qwen3-4B-Instruct-2507-Q5_K_M.gguf", false},
+    {"tensorblock/Qwen2.5-Coder-3B-Instruct-GGUF", "Qwen2.5-Coder-3B-Instruct-Q8_0.gguf", false},
+    {"bartowski/Mistral-7B-Instruct-v0.3-GGUF", "Mistral-7B-Instruct-v0.3-Q3_K_M.gguf", false},
+    {"unsloth/LFM2.5-8B-A1B-GGUF", "LFM2.5-8B-A1B-UD-IQ3_S.gguf", false},
+    {"unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q3_K_M.gguf", false},
+    {"bartowski/Mistral-7B-Instruct-v0.3-GGUF", "Mistral-7B-Instruct-v0.3-Q4_K_M.gguf", false},
+    {"second-state/Qwen2.5-Coder-7B-Instruct-GGUF", "Qwen2.5-Coder-7B-Instruct-Q4_0.gguf", false},
+    {"LiquidAI/LFM2.5-1.2B-Instruct-GGUF", "LFM2.5-1.2B-Instruct-QAD-Q4_0.gguf", true}
+};
+constexpr size_t kLabCount = sizeof(kLabModels) / sizeof(kLabModels[0]);
+
+JsonObject lab_new() {
+    JsonObject state;
+    st_num(state,L"version",1);
+    st_set(state,L"campaign",st_id());
+    st_set(state,L"status","ready");
+    st_set(state,L"phase","idle");
+    st_num(state,L"nextIndex",0);
+    st_num(state,L"activeIndex",-1);
+    st_set(state,L"ownedDir","");
+    JsonArray rows;
+    for (const auto& model:kLabModels) {
+        JsonObject row;
+        st_set(row,L"repo",model.repo);
+        st_set(row,L"file",model.file);
+        st_set(row,L"status","pending");
+        st_bool(row,L"gpuEligible",model.gpu);
+        row.Insert(L"attempts",JsonArray());
+        rows.Append(row);
+    }
+    state.Insert(L"models",rows);
+    return state;
+}
+JsonObject lab_read() {
+    auto state=st_read(kLabFile);
+    if (!state) return lab_new();
+    st_require(state.GetNamedNumber(L"version",0)==1 &&
+        state.GetNamedArray(L"models").Size()==kLabCount,"Unsupported Developer Lab journal");
+    return state;
+}
+void lab_save_locked(JsonObject const& state) {
+    st_set(state,L"updated",st_now());
+    st_write(kLabFile,state,kLabQuota);
+}
+void lab_save(JsonObject const& state) {
+    std::lock_guard<std::mutex> lock(g_studio_mutex);
+    lab_save_locked(state);
+}
+void lab_phase(JsonObject const& state,std::string_view phase,std::string_view model={}) {
+    st_set(state,L"phase",phase);
+    lab_save(state);
+    st_phase(phase,model);
+}
+void lab_cleanup(JsonObject const& state) {
+    auto id=st_str(state,L"ownedDir");
+    if (id.empty()) return;
+    st_require(id.rfind("lab-",0)==0 && st_hex(id.substr(4),24),"Invalid lab-owned path");
+    auto gate=::xllama::ModelDownloader::WriterGate().try_acquire();
+    st_require(gate.owns_lock(),"Model writer busy; lab cleanup deferred");
+    auto path=std::filesystem::path(::xllama::resolve_local_path("models/"+id));
+    std::error_code ec;
+    std::filesystem::remove_all(path,ec);
+    st_require(!ec,"Could not remove lab-owned model files");
+    st_set(state,L"ownedDir","");
+    lab_save(state);
+}
+std::string lab_model_path(JsonObject const& state,JsonObject const& row,LabModel const& model) {
+    JsonObject selected{nullptr};
+    for (const auto& item:st_hf_files(model.repo)) {
+        auto candidate=item.GetObject();
+        auto name=st_str(candidate,L"filename");
+        if (name==model.file) {selected=candidate;break;}
+    }
+    st_require(static_cast<bool>(selected),"Exact GGUF unavailable or exceeds the 4.6 GB file limit");
+    auto sha=st_str(selected,L"sha256"), revision=st_str(selected,L"revision");
+    auto size=static_cast<uint64_t>(selected.GetNamedNumber(L"size_bytes"));
+    st_require(st_hex(sha,64)&&st_hex(revision,40)&&size>0&&size<=kStudioModelMax,"Invalid model metadata");
+    st_set(row,L"sha256",sha);
+    st_set(row,L"revision",revision);
+    st_num(row,L"sizeBytes",static_cast<double>(size));
+    for (const auto& e : ::xllama::LoadModelManifest()) {
+        if (e.kind!=L"gguf") continue;
+        for (const auto& f:e.files) {
+            if (::xllama::wstring_to_utf8(f.sha256)!=sha ||
+                ::xllama::wstring_to_utf8(f.filename)!=model.file) continue;
+            if (!::xllama::IsModelProvisioned(e.name,{f.filename})) continue;
+            auto id=::xllama::wstring_to_utf8(e.name);
+            auto path=std::filesystem::path(::xllama::resolve_model_path(id))/f.filename;
+            std::error_code ec;
+            if (std::filesystem::file_size(path,ec)!=size || ec) continue;
+            st_bool(row,L"reused",true);
+            lab_save(state);
+            return path.string();
+        }
+    }
+    auto id="lab-"+st_id();
+    auto path=std::filesystem::path(::xllama::resolve_local_path("models/"+id));
+    st_require(!std::filesystem::exists(path),"Lab directory collision");
+    st_set(state,L"ownedDir",id);
+    st_bool(row,L"reused",false);
+    lab_phase(state,"download",model.file);
+    ::xllama::ManifestEntry entry;
+    entry.name=::xllama::utf8_to_wstring(id);
+    entry.kind=L"gguf";
+    entry.hf_base_url=::xllama::utf8_to_wstring("https://huggingface.co/"+std::string(model.repo)+"/resolve/"+revision);
+    ::xllama::ModelFile file;
+    file.filename=::xllama::utf8_to_wstring(model.file);
+    file.sha256=::xllama::utf8_to_wstring(sha);
+    file.approx_bytes=size;
+    entry.files.push_back(file);
+    st_download(entry,true);
+    return (path/file.filename).string();
+}
+bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& path,
+               int requested,int gpu) {
+    JsonObject trial;
+    st_num(trial,L"requestedContext",requested);
+    st_num(trial,L"requestedGpuLayers",gpu);
+    st_set(trial,L"status","running");
+    st_set(trial,L"started",st_now());
+    row.GetNamedArray(L"attempts").Append(trial);
+    lab_phase(state,"estimate",st_str(row,L"file"));
+    bool success=false;
+    try {
+        st_require(!g_studio_stop.load(),"Stopped");
+        auto permit=acquire_compute_job_or_busy();
+        st_require(static_cast<bool>(permit),"Inference worker busy");
+        auto lock=acquire_hub_or_busy();
+        st_require(lock.owns_lock(),"Inference worker busy");
+        auto& hub=::xllama::session_hub();
+        hub.reset_locked();
+        ::xllama::SessionParams params;
+        params.model_path=path;
+        params.backend=::xllama::Backend::LlamaCpp;
+        params.n_ctx=requested;
+        params.n_gpu_layers=gpu;
+        params.n_batch=256;
+        params.n_ubatch=128;
+        params.prefix_snapshots=false;
+        std::string err;
+        auto budget=::xllama::app_memory_limit_mb();
+        auto baseline=::xllama::working_set_mb();
+        st_num(trial,L"appLimitMB",budget);
+        st_num(trial,L"baselineMB",baseline);
+        st_require(budget>0 && baseline>0,"Memory budget unavailable; refusing unattended allocation");
+        auto estimate=::xllama::Session::estimate_memory(params,&err);
+        st_require(estimate.has_value(),err.empty()?"Memory estimate unavailable":err.c_str());
+        st_num(trial,L"estimatedHostMB",estimate->host_mb());
+        st_num(trial,L"estimatedDeviceMB",estimate->device_mb);
+        auto video=::xllama::gpu_mem_info();
+        if (video.available) {
+            st_num(trial,L"gpuBudgetMB",video.budget_mb);
+            st_num(trial,L"gpuBeforeMB",video.current_mb);
+        }
+        if (gpu) st_require(video.available&&video.budget_mb>0,"GPU budget unavailable");
+        auto verdict=::xllama::admit_session_memory(*estimate,requested,baseline,budget,video.current_mb,video.budget_mb);
+        st_require(verdict.ok,verdict.message.c_str());
+        st_require(baseline<budget && estimate->host_mb()<budget-baseline &&
+                   budget-baseline-estimate->host_mb()>=256,"Lab safety margin (256 MB) would be exceeded");
+        lab_phase(state,"load",st_str(row,L"file"));
+        auto begin=std::chrono::steady_clock::now();
+        auto session=::xllama::Session::create(params,&err);
+        st_require(static_cast<bool>(session),err.empty()?"Session creation failed":err.c_str());
+        st_num(trial,L"loadMs",std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-begin).count());
+        auto sample=::xllama::working_set_mb();
+        st_num(trial,L"loadedMB",sample);
+        auto fmt=::xllama::chat_format_for(st_str(row,L"file"),false);
+        ::xllama::GenerateParams gp;
+        gp.prompt=fmt.render_prompt("",{},"Return only a JSON object with a string field named code containing a JavaScript function add(a,b) that returns a+b. No markdown or explanation.");
+        gp.stop_sequences=fmt.stop_sequences;
+        gp.n_predict=256;
+        gp.temperature=0.1f;
+        gp.seed=42;
+        gp.abort_flag=&g_studio_stop;
+        gp.stall_timeout_s=60;
+        auto count=session->count_tokens(gp.prompt);
+        st_require(count>0 && count+gp.n_predict<requested,"Test prompt cannot fit");
+        st_num(trial,L"promptTokensEstimated",count);
+        gp.on_token=[&](std::string_view){sample=std::max(sample,::xllama::working_set_mb());};
+        lab_phase(state,"generate",st_str(row,L"file"));
+        auto result=session->generate(gp);
+        int actual=session->context_length();
+        sample=std::max(sample,::xllama::working_set_mb());
+        st_num(trial,L"actualContext",actual);
+        st_num(trial,L"promptTokens",result.n_prompt);
+        st_num(trial,L"generatedTokens",result.n_eval);
+        st_num(trial,L"remainingAfterPrompt",std::max(0,actual-result.n_prompt));
+        st_num(trial,L"remainingAfterReply",std::max(0,actual-result.n_prompt-result.n_eval));
+        st_num(trial,L"sampledWorkingSetMB",sample);
+        st_num(trial,L"processPeakMB",result.peak_ws_mb);
+        st_num(trial,L"prefillMs",result.t_p_eval_ms);
+        st_num(trial,L"decodeMs",result.t_eval_ms);
+        if (result.t_eval_ms>0) st_num(trial,L"tokensPerSecond",1000.0*result.n_eval/result.t_eval_ms);
+        st_num(trial,L"reportedGpuLayers",result.gpu_layers);
+        if (result.d3d12_decode) st_num(trial,L"gpuDecodeDispatches",result.d3d12_decode->dispatches);
+        st_bool(trial,L"tokenLimit",result.hit_token_limit(gp.n_predict));
+        auto answer=fmt.postprocess_output(result.output_text);
+        JsonObject parsed{nullptr};
+        bool valid=JsonObject::TryParse(winrt::to_hstring(answer),parsed)&&parsed&&parsed.HasKey(L"code");
+        st_bool(trial,L"validJson",valid);
+        bool code=false;
+        if (valid) {
+            try {
+                auto source=st_str(parsed,L"code");
+                code=std::regex_match(source,std::regex(R"(\s*function\s+add\s*\(\s*a\s*,\s*b\s*\)\s*\{\s*return\s+a\s*\+\s*b\s*;?\s*\}\s*)"));
+            } catch (...) {}
+        }
+        st_bool(trial,L"codeShapePass",code);
+        st_require(!g_studio_stop.load(),"Stopped");
+        st_require(result.success && result.n_eval>0 && actual>0,
+            result.error_msg.empty()?"Generation failed":result.error_msg.c_str());
+        success=true;
+        st_set(trial,L"status",actual<requested?"capped":"passed");
+        if (gpu && (!result.d3d12_decode || result.d3d12_decode->dispatches==0))
+            st_set(trial,L"status","gpu-unverified");
+    } catch (winrt::hresult_error const& e) {
+        st_set(trial,L"error",winrt::to_string(e.message()));
+    } catch (std::exception const& e) {
+        st_set(trial,L"error",e.what());
+    } catch (...) {
+        st_set(trial,L"error","Unexpected trial failure");
+    }
+    if (!success) st_set(trial,L"status",g_studio_stop.load()?"stopped":"failed");
+    st_set(trial,L"ended",st_now());
+    if (!gpu && success) {
+        auto best=row.GetNamedNumber(L"maxContext",0);
+        st_num(row,L"maxContext",std::max(best,trial.GetNamedNumber(L"actualContext",0)));
+    }
+    lab_save(state);
+    return success && trial.GetNamedNumber(L"actualContext",0)>=requested;
+}
+void lab_run(JsonObject const& state) {
+    auto rows=state.GetNamedArray(L"models");
+    int next=static_cast<int>(state.GetNamedNumber(L"nextIndex",0));
+    int active=static_cast<int>(state.GetNamedNumber(L"activeIndex",-1));
+    st_require(next>=0&&next<=static_cast<int>(kLabCount),"Invalid lab checkpoint");
+    if (active>=0) {
+        st_require(active==next&&active<static_cast<int>(kLabCount),"Invalid interrupted checkpoint");
+        auto row=rows.GetObjectAt(static_cast<uint32_t>(active));
+        for (const auto& item:row.GetNamedArray(L"attempts")) {
+            auto attempt=item.GetObject();
+            if (st_str(attempt,L"status")=="running") {
+                st_set(attempt,L"status","interrupted");
+                st_set(attempt,L"error","Previous process ended before this trial completed");
+            }
+        }
+        st_set(row,L"status","interrupted");
+        st_set(row,L"error","Previous process interrupted; model skipped to avoid a crash loop");
+        lab_phase(state,"recover",st_str(row,L"file"));
+        lab_cleanup(state);
+        st_num(state,L"activeIndex",-1);
+        st_num(state,L"nextIndex",++next);
+        lab_save(state);
+    }
+    for (int i=next;i<static_cast<int>(kLabCount)&&!g_studio_stop.load();++i) {
+        auto row=rows.GetObjectAt(static_cast<uint32_t>(i));
+        const auto& model=kLabModels[i];
+        st_num(state,L"activeIndex",i);
+        st_num(state,L"nextIndex",i);
+        st_set(row,L"status","running");
+        lab_phase(state,"resolve",model.file);
+        try {
+            auto path=lab_model_path(state,row,model);
+            for (int ctx:kLabContexts) {
+                if (g_studio_stop.load() || !lab_trial(state,row,path,ctx,0)) break;
+            }
+            auto maxCtx=static_cast<int>(row.GetNamedNumber(L"maxContext",0));
+            if (model.gpu&&maxCtx>=512&&!g_studio_stop.load())
+                lab_trial(state,row,path,std::min(maxCtx,2048),99);
+            st_set(row,L"status",g_studio_stop.load()?"stopped":maxCtx>0?"tested":"failed");
+        } catch (winrt::hresult_error const& e) {
+            st_set(row,L"status","failed");st_set(row,L"error",winrt::to_string(e.message()));
+        } catch (std::exception const& e) {
+            st_set(row,L"status","failed");st_set(row,L"error",e.what());
+        } catch (...) {
+            st_set(row,L"status","failed");st_set(row,L"error","Unexpected model error");
+        }
+        lab_phase(state,"cleanup",model.file);
+        lab_cleanup(state);
+        st_num(state,L"activeIndex",-1);
+        st_num(state,L"nextIndex",i+1);
+        lab_save(state);
+    }
+    st_set(state,L"status",g_studio_stop.load()?"stopped":"done");
+    st_set(state,L"phase","idle");
+    st_set(state,L"ended",st_now());
+    lab_save(state);
+}
+void lab_worker() {
+    std::string error;
+    JsonObject state{nullptr};
+    try {
+        winrt::init_apartment();
+        {std::lock_guard<std::mutex> lock(g_studio_mutex);state=lab_read();}
+        lab_run(state);
+    } catch (winrt::hresult_error const& e) {error=winrt::to_string(e.message());}
+      catch (std::exception const& e) {error=e.what();}
+      catch (...) {error="Unexpected lab error";}
+    std::lock_guard<std::mutex> lock(g_studio_mutex);
+    if (!error.empty()&&state) {
+        try {
+            st_set(state,L"status","paused");
+            st_set(state,L"error",error);
+            lab_save_locked(state);
+        } catch (...) {}
+    }
+    st_set(g_studio_job,L"status",error.empty()?(g_studio_stop.load()?"stopped":"done"):"error");
+    st_set(g_studio_job,L"error",error);
+    g_studio_busy.store(false);
+}
+void lab_launch_locked(JsonObject const& state) {
+    st_require(!g_studio_busy.load()&&!g_studio_github_connecting,"Xbox is busy");
+    st_set(state,L"status","running");
+    st_set(state,L"error","");
+    if (!state.HasKey(L"started")) st_set(state,L"started",st_now());
+    lab_save_locked(state);
+    g_studio_job=JsonObject();
+    st_set(g_studio_job,L"id",st_id());
+    st_set(g_studio_job,L"kind","lab");
+    st_set(g_studio_job,L"status","running");
+    st_set(g_studio_job,L"phase","starting");
+    g_studio_stop.store(false);
+    g_studio_busy.store(true);
+    try {std::thread(lab_worker).detach();}
+    catch (...) {g_studio_busy.store(false);g_studio_job=nullptr;throw;}
+}
+void lab_resume_on_start() {
+    try {
+        std::thread([] {
+            try {
+                winrt::init_apartment();
+                std::lock_guard<std::mutex> lock(g_studio_mutex);
+                if (g_studio_busy.load()) return;
+                auto state=st_read(kLabFile);
+                if (state&&st_str(state,L"status")=="running") lab_launch_locked(state);
+            } catch (...) {::xllama::log_output("[core117] Developer Lab recovery deferred\n");}
+        }).detach();
+    } catch (...) {::xllama::log_output("[core117] Developer Lab startup worker unavailable\n");}
+}
+JsonObject lab_status_locked() {
+    auto state=lab_read();
+    st_bool(state,L"workerActive",g_studio_busy.load()&&g_studio_job&&st_str(g_studio_job,L"kind")=="lab");
+    st_bool(state,L"xboxBusy",g_studio_busy.load());
+    st_bool(state,L"stopRequested",g_studio_stop.load()&&g_studio_busy.load());
+    st_num(state,L"currentMemoryMB",::xllama::working_set_mb());
+    st_num(state,L"memoryLimitMB",::xllama::app_memory_limit_mb());
+    if (g_studio_job&&st_str(g_studio_job,L"kind")=="lab") {
+        st_num(state,L"downloadDone",g_studio_job.GetNamedNumber(L"completed",0));
+        st_num(state,L"downloadTotal",g_studio_job.GetNamedNumber(L"total",0));
+    }
+    return state;
+}
+#endif

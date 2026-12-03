@@ -1361,6 +1361,8 @@ JsonObject st_audio_result(JsonObject const& request) {
     return result;
 }
 void st_run_audio(JsonObject const& request){auto result=st_audio_result(request);st_write("studio-audio.json",result,12*1024*1024);}
+#include "developer-lab.inc"
+
 void st_worker(std::string body) {
     std::string error;
     try {
@@ -1414,7 +1416,7 @@ void st_send(StreamSocket const& socket,const char* status,const char* type,std:
 void studio_serve_asset(StreamSocket const& socket,std::string const& path) {
     auto installed=winrt::Windows::ApplicationModel::Package::Current().InstalledPath();
     auto icon=path=="/favicon.svg";
-    auto full=winrt::to_string(installed)+ (icon?"\\studio\\favicon.svg":"\\studio\\index.html");
+    auto full=winrt::to_string(installed)+ (icon?"\\studio\\favicon.svg":path=="/developer-lab"?"\\studio\\developer-lab.html":"\\studio\\index.html");
     auto body=read_file_bytes(full);
     st_send(socket,body.empty()?"404 Not Found":"200 OK",
         icon?"image/svg+xml":"text/html; charset=utf-8",body);
@@ -1495,6 +1497,27 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
             std::lock_guard<std::mutex> lock(g_studio_mutex);
             st_init_locked();
             if (action=="status") out=remote?st_remote_pull_status_locked():st_status_locked();
+            #ifndef XLLAMA_STORE_SKU
+            else if(action=="labStatus"||action=="labStart"||action=="labResume"||action=="labStop"){
+                st_require(!remote,"Developer Lab requires the Xbox-hosted interface");
+                if(action=="labStart"){
+                    st_require(!g_studio_busy.load(),"Xbox is busy");
+                    auto prior=lab_read();
+                    st_require(st_str(prior,L"status")!="running"&&st_str(prior,L"ownedDir").empty(),
+                        "Resume the interrupted campaign before starting another");
+                    lab_launch_locked(lab_new());
+                }else if(action=="labResume"){
+                    auto state=lab_read();
+                    auto phase=st_str(state,L"status");
+                    st_require(phase=="running"||phase=="paused"||phase=="stopped","No campaign to resume");
+                    lab_launch_locked(state);
+                }else if(action=="labStop"){
+                    st_require(g_studio_busy.load()&&g_studio_job&&st_str(g_studio_job,L"kind")=="lab","No running lab");
+                    g_studio_stop.store(true);
+                }
+                out.Insert(L"data",lab_status_locked());
+            }
+            #endif
             else if(action=="githubStatus"||action=="githubDisconnect"){
                 st_require(!remote,"GitHub configuration requires the Xbox-hosted interface");
                 if(action=="githubDisconnect"){

@@ -307,6 +307,10 @@
       <DeploymentContent>true</DeploymentContent>
       <TargetPath>studio\index.html</TargetPath>
     </None>
+    <None Include="studio\developer-lab.html" Condition="'$(XllamaStoreSku)' != 'true'">
+      <DeploymentContent>true</DeploymentContent>
+      <TargetPath>studio\developer-lab.html</TargetPath>
+    </None>
     <None Include="studio\favicon.svg" Condition="'$(XllamaStoreSku)' != 'true'">
       <DeploymentContent>true</DeploymentContent>
       <TargetPath>studio\favicon.svg</TargetPath>
