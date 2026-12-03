@@ -2,7 +2,7 @@
 #ifndef XLLAMA_STORE_SKU
 constexpr const char* kLabFile = "studio-developer-lab.json";
 constexpr size_t kLabQuota = 2 * 1024 * 1024;
-constexpr int kLabContexts[] = {512, 1024, 2048, 4096, 8192, 16384, 32768};
+constexpr int kLabMinContext = 512;
 struct LabModel { const char* repo; const char* file; bool gpu; const char* reference_sha = nullptr; const char* group = nullptr; };
 constexpr LabModel kLabLegacyModels[] = {
     {"LiquidAI/LFM2.5-350M-GGUF", "LFM2.5-350M-QAD-Q4_0.gguf", false},
@@ -54,13 +54,13 @@ LabPlan lab_plan(JsonObject const& state) {
     auto version=state.GetNamedNumber(L"version",0);
     if(version==1) return {kLabLegacyModels,kLabLegacyCount};
     if(version==2) return {kLabDiscoveryModels,kLabDiscoveryCount};
-    st_require(version==3,"Unsupported Developer Lab journal version");
+    st_require(version==3||version==4,"Unsupported Developer Lab journal version");
     return {kLabModels,kLabCount};
 }
 
 JsonObject lab_new() {
     JsonObject state;
-    st_num(state,L"version",3);
+    st_num(state,L"version",4);
     st_set(state,L"suite","Discovery and Series S reference");
     st_set(state,L"campaign",st_id());
     st_set(state,L"status","ready");
@@ -118,12 +118,7 @@ void lab_cleanup(JsonObject const& state) {
     auto id=st_str(state,L"ownedDir");
     if (id.empty()) return;
     st_require(id.rfind("lab-",0)==0 && st_hex(id.substr(4),24),"Invalid lab-owned path");
-    auto gate=::xllama::ModelDownloader::WriterGate().try_acquire();
-    st_require(gate.owns_lock(),"Model writer busy; lab cleanup deferred");
-    auto path=std::filesystem::path(::xllama::resolve_local_path("models/"+id));
-    std::error_code ec;
-    std::filesystem::remove_all(path,ec);
-    st_require(!ec,"Could not remove lab-owned model files");
+    // Retain legacy lab files as well as persistent Studio imports.
     st_set(state,L"ownedDir","");
     lab_save(state);
 }
@@ -191,6 +186,7 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
     st_num(trial,L"requestedContext",requested);
     st_num(trial,L"requestedGpuLayers",gpu);
     st_set(trial,L"status","running");
+    st_set(trial,L"protocol","filled-context-v1");
     st_set(trial,L"started",st_now());
     row.GetNamedArray(L"attempts").Append(trial);
     lab_phase(state,"estimate",st_str(row,L"file"));
@@ -216,6 +212,7 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         auto baseline=::xllama::working_set_mb();
         st_num(trial,L"appLimitMB",budget);
         st_num(trial,L"baselineMB",baseline);
+        st_set(trial,L"stage","admission");
         st_require(budget>0 && baseline>0,"Memory budget unavailable; refusing unattended allocation");
         auto estimate=::xllama::Session::estimate_memory(params,&err);
         st_require(estimate.has_value(),err.empty()?"Memory estimate unavailable":err.c_str());
@@ -231,6 +228,7 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         st_require(verdict.ok,verdict.message.c_str());
         st_require(baseline<budget && estimate->host_mb()<budget-baseline &&
                    budget-baseline-estimate->host_mb()>=256,"Lab safety margin (256 MB) would be exceeded");
+        st_set(trial,L"stage","load");
         lab_phase(state,"load",st_str(row,L"file"));
         auto begin=std::chrono::steady_clock::now();
         auto session=::xllama::Session::create(params,&err);
@@ -240,24 +238,73 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         st_num(trial,L"loadedMB",sample);
         auto fmt=::xllama::chat_format_for(st_str(row,L"file"),false);
         ::xllama::GenerateParams gp;
-        gp.prompt=fmt.render_prompt("",{},"Return only a JSON object with a string field named code containing a JavaScript function add(a,b) that returns a+b. No markdown or explanation.");
+        const int actual=session->context_length();
+        st_num(trial,L"actualContext",actual);
+        st_set(trial,L"stage","prepare");
+        lab_phase(state,"prepare",st_str(row,L"file"));
+        st_require(actual>=kLabMinContext,"Model context below minimum");
+        const int target=static_cast<int>(static_cast<int64_t>(actual)*85/100);
+        const int minimum=static_cast<int>((static_cast<int64_t>(actual)*80+99)/100);
+        const int ceiling=std::min(actual-64,target+std::max(8,actual/100));
+        const std::string first="cobalt-729", middle="amber-416";
+        std::string filler;
+        std::vector<size_t> ends{0};
+        auto render=[&](size_t lines){
+            auto split=ends[lines/2];
+            std::string user="Reference A = "+first+"\n";
+            user.append(filler,0,split);
+            user+="\nReference B = "+middle+"\n";
+            user.append(filler,split,ends[lines]-split);
+            user+="\nReturn only JSON with fields a, b, code. Copy Reference A into a and Reference B into b. Code must be a JavaScript function add(a,b) returning a+b. No markdown.";
+            return fmt.render_prompt("",{},user);
+        };
+        auto extend=[&](size_t n){
+            while(ends.size()<=n){
+                st_require(!g_studio_stop.load(),"Stopped");
+                auto i=ends.size();
+                filler+="Record "+std::to_string(i)+": a workshop stores numbered objects, checks their dimensions, then archives a short report.\n";
+                ends.push_back(filler.size());
+            }
+        };
+        size_t lo=0,hi=16;
+        int count=0;
+        for(;;){
+            extend(hi);
+            count=session->count_tokens(render(hi));
+            st_require(count>0,"Tokenizer failed");
+            if(count>=target)break;
+            lo=hi;
+            st_require(hi<=static_cast<size_t>(actual),"Prompt sizing failed");
+            hi*=2;
+        }
+        while(lo+1<hi){
+            auto mid=lo+(hi-lo)/2;
+            auto n=session->count_tokens(render(mid));
+            st_require(n>0,"Tokenizer failed");
+            if(n<=target)lo=mid;else hi=mid;
+        }
+        gp.prompt=render(lo);
+        count=session->count_tokens(gp.prompt);
+        st_require(count>=minimum&&count<=ceiling,"Could not fill at least 80% of context safely");
         gp.stop_sequences=fmt.stop_sequences;
-        gp.n_predict=256;
+        gp.n_predict=std::min(256,actual-count-4);
         gp.temperature=0.1f;
         gp.seed=42;
         gp.abort_flag=&g_studio_stop;
-        gp.stall_timeout_s=60;
-        auto count=session->count_tokens(gp.prompt);
-        st_require(count>0 && count+gp.n_predict<requested,"Test prompt cannot fit");
+        gp.stall_timeout_s=180;
         st_num(trial,L"promptTokensEstimated",count);
+        st_num(trial,L"targetFillPercent",85);
+        st_num(trial,L"generationBudget",gp.n_predict);
+        st_num(trial,L"expectedPromptFillPercent",100.0*count/actual);
+        st_set(trial,L"stage","generate");
         unsigned sampledTokens=0;
         gp.on_token=[&](std::string_view){if((sampledTokens++%16)==0)sample=std::max(sample,::xllama::working_set_mb());};
         lab_phase(state,"generate",st_str(row,L"file"));
         auto result=session->generate(gp);
-        int actual=session->context_length();
         sample=std::max(sample,::xllama::working_set_mb());
         st_num(trial,L"actualContext",actual);
         st_num(trial,L"promptTokens",result.n_prompt);
+        st_num(trial,L"promptFillPercent",100.0*result.n_prompt/actual);
         st_num(trial,L"generatedTokens",result.n_eval);
         st_num(trial,L"remainingAfterPrompt",std::max(0,actual-result.n_prompt));
         st_num(trial,L"remainingAfterReply",std::max(0,actual-result.n_prompt-result.n_eval));
@@ -283,10 +330,17 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
             } catch (...) {}
         }
         st_bool(trial,L"codeShapePass",code);
+        bool recall=false;
+        if(valid){try{recall=st_str(parsed,L"a")==first&&st_str(parsed,L"b")==middle;}catch(...) {}}
+        st_bool(trial,L"recallPass",recall);
         st_require(!g_studio_stop.load(),"Stopped");
         st_require(result.success && result.n_eval>0 && actual>0,
             result.error_msg.empty()?"Generation failed":result.error_msg.c_str());
+        st_require(result.n_prompt>=minimum&&result.n_prompt==count&&result.n_prompt+result.n_eval<=actual,
+                   "Full prompt was not processed at the required occupancy");
         success=true;
+        st_bool(trial,L"contextStressPass",true);
+        st_set(trial,L"stage","complete");
         st_set(trial,L"status",actual<requested?"capped":"passed");
         if (gpu && (!result.d3d12_decode || result.d3d12_decode->dispatches==0))
             st_set(trial,L"status","gpu-unverified");
@@ -300,8 +354,10 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
     if (!success) st_set(trial,L"status",g_studio_stop.load()?"stopped":"failed");
     st_set(trial,L"ended",st_now());
     if (!gpu && success) {
-        auto best=row.GetNamedNumber(L"maxContext",0);
-        st_num(row,L"maxContext",std::max(best,trial.GetNamedNumber(L"actualContext",0)));
+        auto best=row.GetNamedNumber(L"maxStressContext",0);
+        auto maxCtx=std::max(best,trial.GetNamedNumber(L"actualContext",0));
+        st_num(row,L"maxStressContext",maxCtx);
+        st_num(row,L"maxContext",maxCtx);
     }
     lab_save(state);
     return success && trial.GetNamedNumber(L"actualContext",0)>=requested;
@@ -339,10 +395,29 @@ void lab_run(JsonObject const& state) {
         lab_phase(state,"resolve",model.file);
         try {
             auto path=lab_model_path(state,row,model);
-            for (int ctx:kLabContexts) {
-                if (g_studio_stop.load() || !lab_trial(state,row,path,ctx,0)) break;
+            int failed=0;
+            for (int ctx=kLabMinContext;!g_studio_stop.load();) {
+                if(!lab_trial(state,row,path,ctx,0)){
+                    auto attempts=row.GetNamedArray(L"attempts");
+                    auto last=attempts.GetObjectAt(attempts.Size()-1);
+                    if(st_str(last,L"status")!="capped")failed=ctx;
+                    break;
+                }
+                if(ctx>1073741823)break;
+                ctx*=2;
             }
-            auto maxCtx=static_cast<int>(row.GetNamedNumber(L"maxContext",0));
+            auto maxCtx=static_cast<int>(row.GetNamedNumber(L"maxStressContext",0));
+            while(!g_studio_stop.load()&&maxCtx>=512&&failed-maxCtx>1024){
+                int mid=maxCtx+(failed-maxCtx)/2;
+                if(lab_trial(state,row,path,mid,0)){
+                    maxCtx=static_cast<int>(row.GetNamedNumber(L"maxStressContext",0));
+                }else{
+                    auto attempts=row.GetNamedArray(L"attempts");
+                    if(st_str(attempts.GetObjectAt(attempts.Size()-1),L"status")=="capped")break;
+                    failed=mid;
+                }
+            }
+            maxCtx=static_cast<int>(row.GetNamedNumber(L"maxStressContext",0));
             if (model.gpu&&maxCtx>=512&&!g_studio_stop.load())
                 lab_trial(state,row,path,std::min(maxCtx,2048),99);
             st_set(row,L"status",g_studio_stop.load()?"stopped":maxCtx>0?"tested":"failed");

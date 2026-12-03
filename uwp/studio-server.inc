@@ -1097,6 +1097,29 @@ JsonArray st_hf_image_files(std::string const& repo) {
     rows.Append(row);return rows;
 }
 
+JsonObject st_model_storage() {
+    JsonObject data;
+    auto root=std::filesystem::path(::xllama::resolve_local_path("models"));
+    std::error_code ec;
+    uint64_t used=0;
+    bool complete=true;
+    if(std::filesystem::exists(root,ec)){
+        std::filesystem::recursive_directory_iterator it(root,ec),end;
+        for(;!ec&&it!=end;it.increment(ec)){
+            std::error_code fileError;
+            if(it->is_regular_file(fileError)){
+                auto size=it->file_size(fileError);
+                if(!fileError)used+=size;
+            }
+            if(fileError)complete=false;
+        }
+    }
+    if(!ec&&complete)st_num(data,L"usedBytes",static_cast<double>(used));
+    ec.clear();
+    auto space=std::filesystem::space(root.parent_path(),ec);
+    if(!ec)st_num(data,L"freeBytes",static_cast<double>(space.available));
+    return data;
+}
 JsonArray st_catalogue() {
     ::xllama::ManifestTrust trust;
     auto bundled=::xllama::LoadModelManifest(&trust,false);
@@ -1465,7 +1488,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
         if (action=="hfSearch"||action=="hfFiles"||action=="catalogue"||action=="audioResult") {
             if (action=="hfSearch") {std::string next;out.Insert(L"data",st_hf_search(request,next));st_set(out,L"next",next);}
             else if (action=="hfFiles") out.Insert(L"data",st_str(request,L"category")=="image"?st_hf_image_files(st_str(request,L"repo")):st_hf_files(st_str(request,L"repo")));
-            else if (action=="catalogue") out.Insert(L"data",st_catalogue());
+            else if (action=="catalogue") {out.Insert(L"data",st_catalogue());out.Insert(L"storage",st_model_storage());}
             else {auto result=st_read("studio-audio.json"); if (result) out.Insert(L"data",result);else out.Insert(L"data",JsonValue::CreateNullValue());}
         } else if(action=="githubConnect"){
             st_require(!remote,"GitHub configuration requires the Xbox-hosted interface");
