@@ -23,6 +23,7 @@
 #include <winrt/Windows.Media.SpeechSynthesis.h>
 #include <winrt/Windows.Security.Cryptography.h>
 #include <winrt/Windows.Security.Cryptography.Core.h>
+#include <winrt/Windows.Security.ExchangeActiveSyncProvisioning.h>
 #include <winrt/Windows.Storage.h>
 #include <winrt/Windows.Storage.Streams.h>
 // clang-format on
@@ -1186,7 +1187,8 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
                                StreamSocket const& socket, bool stream, ChatResponse& response,
                                const ::xllama::OllamaRequest* native, const ::xllama::ReasoningDecision& reasoning,
                                std::atomic<bool>* studio_abort = nullptr,
-                               std::function<void(std::string_view, std::string_view)> studio_progress = {}) {
+                               std::function<void(std::string_view, std::string_view)> studio_progress = {},
+                               std::function<void()> studio_token = {}) {
     const bool thinking = reasoning.thinking;
     // A tool proposal is parsed here and executed by the client. This process
     // does not run tools. Plain chat (no schema, empty tools, tool_choice none)
@@ -1519,6 +1521,7 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
         gp.abort_reason = ::xllama::AbortReason::ClientDisconnect;
     }
     gp.on_token = [&](std::string_view piece) {
+        if (studio_token) studio_token();
         reasoning_tokens.push(piece);
         if (studio_progress)
             studio_send(studio_filter.push(piece), false);

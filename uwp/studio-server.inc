@@ -6,6 +6,8 @@ std::atomic<bool> g_studio_busy{false};
 std::atomic<bool> g_studio_stop{false};
 JsonObject g_studio_job{nullptr};
 std::string g_studio_answer, g_studio_reasoning;
+std::chrono::steady_clock::time_point g_studio_token_start{};
+uint64_t g_studio_token_count=0;
 uint64_t g_studio_workflow_rev = 1, g_studio_session_rev = 1;
 bool g_studio_initialized = false;
 constexpr size_t kStudioWorkspaceLimit = 24 * 1024 * 1024;
@@ -448,11 +450,21 @@ void st_phase(std::string_view phase, std::string_view model = {}) {
     std::lock_guard<std::mutex> lock(g_studio_mutex);
     st_set(g_studio_job,L"phase",phase);
     st_set(g_studio_job,L"model",model);
+    g_studio_token_count=0;
+    g_studio_token_start={};
+    if(g_studio_job.HasKey(L"tokensPerSecond"))g_studio_job.Remove(L"tokensPerSecond");
     if (phase != "title") {
         g_studio_answer.clear(); g_studio_reasoning.clear();
         if (g_studio_job.HasKey(L"firstMs")) g_studio_job.Remove(L"firstMs");
         st_num(g_studio_job,L"phaseStartedMs",st_epoch_ms());
     }
+}
+void st_token_progress() {
+    std::lock_guard<std::mutex> lock(g_studio_mutex);
+    const auto now=std::chrono::steady_clock::now();
+    if(g_studio_token_count++==0){g_studio_token_start=now;return;}
+    const double seconds=std::chrono::duration<double>(now-g_studio_token_start).count();
+    if(seconds>=0.25)st_num(g_studio_job,L"tokensPerSecond",(g_studio_token_count-1)/seconds);
 }
 void st_progress(std::string_view content,std::string_view reason) {
     std::lock_guard<std::mutex> lock(g_studio_mutex);
@@ -537,7 +549,8 @@ JsonObject st_chat(JsonObject const& payload, bool progress) {
                 json=handle_chat_locked(fields,body,status,ticket,StreamSocket{nullptr},false,
                     response,nullptr,reasoning,&g_studio_stop,
                     progress ? std::function<void(std::string_view,std::string_view)>(st_progress)
-                             : std::function<void(std::string_view,std::string_view)>{});
+                             : std::function<void(std::string_view,std::string_view)>{},
+                    std::function<void()>(st_token_progress));
             }
             record_outcome(ticket,status,json);
         }
@@ -1507,8 +1520,22 @@ void studio_serve_asset(StreamSocket const& socket,std::string const& path) {
     st_send(socket,body.empty()?"404 Not Found":"200 OK",
         icon?"image/svg+xml":"text/html; charset=utf-8",body);
 }
+std::string st_console_family() {
+    static const std::string family=[]{
+        try{
+            winrt::Windows::Security::ExchangeActiveSyncProvisioning::EasClientDeviceInformation device;
+            auto name=winrt::to_string(device.SystemProductName())+" "+winrt::to_string(device.SystemSku());
+            std::transform(name.begin(),name.end(),name.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+            if(name.find("series s")!=std::string::npos||name.find("lockhart")!=std::string::npos)return std::string("series-s");
+            if(name.find("series x")!=std::string::npos||name.find("anaconda")!=std::string::npos)return std::string("series-x");
+        }catch(...){}
+        return std::string("unknown");
+    }();
+    return family;
+}
 JsonObject st_status_locked() {
     JsonObject out;
+    st_set(out,L"consoleFamily",st_console_family());
     st_bool(out,L"busy",g_studio_busy.load());
     st_bool(out,L"stopping",g_studio_busy.load()&&g_studio_stop.load());
     st_num(out,L"workflowRevision",static_cast<double>(g_studio_workflow_rev));
@@ -1694,6 +1721,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
                     auto data=request.GetNamedObject(L"data"); st_validate_library(data); st_save_workflows(data);
                 }
                 g_studio_job=JsonObject(); g_studio_answer.clear(); g_studio_reasoning.clear();
+                g_studio_token_count=0;g_studio_token_start={};
                 st_set(g_studio_job,L"id",st_id()); st_set(g_studio_job,L"kind",kind);
                 st_set(g_studio_job,L"status","running"); st_set(g_studio_job,L"phase","starting");
                 st_set(g_studio_job,L"started",st_now()); st_num(g_studio_job,L"startedMs",st_epoch_ms());
