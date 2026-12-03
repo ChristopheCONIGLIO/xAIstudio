@@ -16,7 +16,7 @@ Prior art:
 
 ## Wire protocol
 
-Exactly one command per model response; leading/trailing whitespace is accepted. Paths are relative to the repository, case-sensitive, and must pass Core117 source-path rules. Commands are uppercase.
+Exactly one command per model response; stop after each command and wait for its tool observation. Leading/trailing whitespace is accepted. DONE is a standalone final command, never appended to READ, WRITE or DELETE. Combined responses are rejected without executing an operation; the retry names the command to resend without DONE. Paths are relative to the repository, case-sensitive, and must pass Core117 source-path rules. Commands are uppercase.
 
 | Command | Observation / effect |
 | --- | --- |
