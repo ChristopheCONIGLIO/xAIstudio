@@ -63,3 +63,9 @@ A floating overlay above the active workflow block shows an animated triangle, e
 - Verify Runs conversation, live overlay, old workflows, and a small-context failure on Series X/S.
 
 The protocol is Core117-specific; it is not the native Aider protocol or OpenAI function calling. Validate UWP build and console execution before claiming compatibility.
+
+## Remote V57–V60 parity (Xbox)
+Command keywords are case-insensitive; optional path labels and matching quotes are normalized. A trailing DONE is ignored after a valid file command and never publishes. READ discards extra model text, returns only the real file or error, and records the raw output in the trace while replaying only the canonical READ into model history. Each observation guides the next action; commands are alternatives, not a checklist. Copy steps exports all raw exchanges and metrics from Runs and node details. The existing native bundle validator and commit safeguards remain.
+
+## Developer Lab overnight campaign
+The 20-model filled-context campaign and memory checks are unchanged. Each model is removed from the local model store after its trials, including previously installed matching models. Only the exact benchmark file, its staging files and its completion marker are removed; external or bundled model files are retained. The model catalogue and benchmark results remain. Cleanup errors are recorded and the campaign proceeds. Free enough storage for the first download before starting.
