@@ -63,10 +63,13 @@ Open **Settings → General → Developer Lab** to launch the separate Xbox-host
 benchmark page. It runs one GGUF at a time, checks memory before allocation,
 tries context sizes up to 32,768 and records short-generation metrics. CPU is
 tested first; GPU comparison is restricted to designated candidates.
-New campaigns use the three-model Discovery suite (Ministral 3B Q4_K_M,
-Qwen3.5 4B Q4_K_M and Gemma 4 E4B Q3_K_S), with an exploratory GPU comparison
-on Ministral. Existing 11-model journals remain readable and resumable using
-their original plan. Starting a new campaign archives the immediately
+New campaigns use the ordered 20-model Discovery and Series S reference
+suite: the three initial candidates, seven large 7–12B candidates, and ten
+previously measured Series S reference GGUFs. Reference files must match the
+upstream manifest SHA-256. CPU is tested first, with two designated GPU
+comparisons. Existing 11-model and three-model journals remain readable and
+resumable using their original plans. See [the experiment log](EXPERIMENTS.md)
+for exact variants and the limits of comparing the two consoles. Starting a new campaign archives the immediately
 previous campaign as an exportable JSON file. The UI refreshes every two
 seconds, showing the active context, backend, trial count, live memory,
 download progress, recent checkpoint activity and max context reached.

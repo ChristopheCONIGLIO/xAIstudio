@@ -139,3 +139,38 @@ trial. Failures reduce this number. Tests verify short generation at an
 allocated context; they do not prove full-context quality or image/audio
 support. Legacy campaigns can resume unchanged, and the previous journal
 can be exported from the new campaign. No new console measurements yet.
+
+## 2026-12-03 — Expanded 20-model campaign (supersedes the three-model plan)
+
+Execution order is fixed: three initial candidates, seven large discovery
+candidates, then ten references from the upstream Series S model matrix.
+The large candidates have no matching console result identified in that
+matrix; this does not establish a world first. Qwen2.5-Coder-7B was previously
+deferred by upstream, not documented as a measured Series S result. The
+12B candidates use aggressive IQ2 quantization and are memory-boundary
+experiments, not claims of higher quality or compatibility.
+
+| Order | Exact GGUF file | Group | File GB (decimal, approx.) |
+| ---: | --- | --- | ---: |
+| 1 | [Ministral-3-3B-Instruct-2512-Q4_K_M.gguf](https://huggingface.co/unsloth/Ministral-3-3B-Instruct-2512-GGUF/tree/main) | Initial candidate | 2.15 |
+| 2 | [Qwen3.5-4B-Q4_K_M.gguf](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/tree/main) | Initial candidate | 2.74 |
+| 3 | [gemma-4-E4B-it-Q3_K_S.gguf](https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/tree/main) | Initial candidate | 3.86 |
+| 4 | [Ministral-3-8B-Instruct-2512-Q3_K_M.gguf](https://huggingface.co/unsloth/Ministral-3-8B-Instruct-2512-GGUF/tree/main) | Large candidate | 4.24 |
+| 5 | [Qwen3-8B-Q3_K_M.gguf](https://huggingface.co/unsloth/Qwen3-8B-GGUF/tree/main) | Large candidate | 4.12 |
+| 6 | [Qwen2.5-Coder-7B-Instruct-Q3_K_M.gguf](https://huggingface.co/unsloth/Qwen2.5-Coder-7B-Instruct-GGUF/tree/main) | Large candidate | 3.81 |
+| 7 | [DeepSeek-R1-0528-Qwen3-8B-Q3_K_M.gguf](https://huggingface.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF/tree/main) | Large candidate | 4.12 |
+| 8 | [Meta-Llama-3.1-8B-Instruct-Q3_K_M.gguf](https://huggingface.co/bartowski/Meta-Llama-3.1-8B-Instruct-GGUF/tree/main) | Large candidate | 4.02 |
+| 9 | [Mistral-Nemo-Instruct-2407-IQ2_M.gguf](https://huggingface.co/bartowski/Mistral-Nemo-Instruct-2407-GGUF/tree/main) | Large candidate | 4.44 |
+| 10 | [google_gemma-3-12b-it-IQ2_M.gguf](https://huggingface.co/bartowski/google_gemma-3-12b-it-GGUF/tree/main) | Large candidate | 4.31 |
+| 11 | [LFM2.5-8B-A1B-UD-IQ3_S.gguf](https://huggingface.co/unsloth/LFM2.5-8B-A1B-GGUF/tree/main) | Series S reference | 3.57 |
+| 12 | [granite-4.0-h-tiny-Q3_K_S.gguf](https://huggingface.co/ibm-granite/granite-4.0-h-tiny-GGUF/tree/main) | Series S reference | 3.06 |
+| 13 | [Phi-4-mini-instruct-Q4_K_M.gguf](https://huggingface.co/unsloth/Phi-4-mini-instruct-GGUF/tree/main) | Series S reference | 2.49 |
+| 14 | [gemma-4-E2B-it-Q3_K_S.gguf](https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/tree/main) | Series S reference | 2.45 |
+| 15 | [LFM2-2.6B-Q4_K_M.gguf](https://huggingface.co/LiquidAI/LFM2-2.6B-GGUF/tree/main) | Series S reference | 1.56 |
+| 16 | [Llama-3.2-3B-Instruct-Q3_K_S.gguf](https://huggingface.co/unsloth/Llama-3.2-3B-Instruct-GGUF/tree/main) | Series S reference | 1.54 |
+| 17 | [Qwen3-1.7B-Q4_K_M.gguf](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/tree/main) | Series S reference | 1.11 |
+| 18 | [Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf](https://huggingface.co/unsloth/Qwen2.5-Coder-1.5B-Instruct-GGUF/tree/main) | Series S reference | 0.99 |
+| 19 | [LFM2.5-1.2B-Instruct-QAD-Q4_0.gguf](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF/tree/main) | Series S reference | 0.70 |
+| 20 | [LFM2.5-350M-QAD-Q4_0.gguf](https://huggingface.co/LiquidAI/LFM2.5-350M-GGUF/tree/main) | Series S reference | 0.22 |
+
+Maximum 142 trials (140 CPU + 2 GPU). About 55.5 GB cumulative model files if none can be reused. Only one temporary model is retained at a time; the existing 4.6 GB file cap and memory admission remain in force. Reference SHA-256 values are copied from the upstream catalogue in the fork and validated against download metadata before reuse or download. A changed reference is rejected rather than silently substituted. The earlier journal formats remain resumable. These are short generation tests at successively allocated context sizes, not a fully occupied context stress test, and the prompt, batching and build can differ from upstream. Compare compatibility and trends first; exact performance replication requires matching the original protocol. No console measurements yet.

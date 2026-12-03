@@ -3,7 +3,7 @@
 constexpr const char* kLabFile = "studio-developer-lab.json";
 constexpr size_t kLabQuota = 2 * 1024 * 1024;
 constexpr int kLabContexts[] = {512, 1024, 2048, 4096, 8192, 16384, 32768};
-struct LabModel { const char* repo; const char* file; bool gpu; };
+struct LabModel { const char* repo; const char* file; bool gpu; const char* reference_sha = nullptr; const char* group = nullptr; };
 constexpr LabModel kLabLegacyModels[] = {
     {"LiquidAI/LFM2.5-350M-GGUF", "LFM2.5-350M-QAD-Q4_0.gguf", false},
     {"LiquidAI/LFM2.5-1.2B-Instruct-GGUF", "LFM2.5-1.2B-Instruct-QAD-Q4_0.gguf", true},
@@ -17,12 +17,35 @@ constexpr LabModel kLabLegacyModels[] = {
     {"bartowski/Mistral-7B-Instruct-v0.3-GGUF", "Mistral-7B-Instruct-v0.3-Q4_K_M.gguf", false},
     {"second-state/Qwen2.5-Coder-7B-Instruct-GGUF", "Qwen2.5-Coder-7B-Instruct-Q4_0.gguf", false}
 };
-constexpr LabModel kLabModels[] = {
+constexpr LabModel kLabDiscoveryModels[] = {
     {"unsloth/Ministral-3-3B-Instruct-2512-GGUF", "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf", true},
     {"unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf", false},
     {"unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q3_K_S.gguf", false}
 };
+constexpr LabModel kLabModels[] = {
+    {"unsloth/Ministral-3-3B-Instruct-2512-GGUF", "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf", true, nullptr, "Initial candidate"},
+    {"unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf", false, nullptr, "Initial candidate"},
+    {"unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q3_K_S.gguf", false, nullptr, "Initial candidate"},
+    {"unsloth/Ministral-3-8B-Instruct-2512-GGUF", "Ministral-3-8B-Instruct-2512-Q3_K_M.gguf", false, nullptr, "Large candidate"},
+    {"unsloth/Qwen3-8B-GGUF", "Qwen3-8B-Q3_K_M.gguf", false, nullptr, "Large candidate"},
+    {"unsloth/Qwen2.5-Coder-7B-Instruct-GGUF", "Qwen2.5-Coder-7B-Instruct-Q3_K_M.gguf", false, nullptr, "Large candidate"},
+    {"unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF", "DeepSeek-R1-0528-Qwen3-8B-Q3_K_M.gguf", false, nullptr, "Large candidate"},
+    {"bartowski/Meta-Llama-3.1-8B-Instruct-GGUF", "Meta-Llama-3.1-8B-Instruct-Q3_K_M.gguf", false, nullptr, "Large candidate"},
+    {"bartowski/Mistral-Nemo-Instruct-2407-GGUF", "Mistral-Nemo-Instruct-2407-IQ2_M.gguf", false, nullptr, "Large candidate"},
+    {"bartowski/google_gemma-3-12b-it-GGUF", "google_gemma-3-12b-it-IQ2_M.gguf", false, nullptr, "Large candidate"},
+    {"unsloth/LFM2.5-8B-A1B-GGUF", "LFM2.5-8B-A1B-UD-IQ3_S.gguf", false, "4a3c682957fa64e4361f651d6a157caaf8f2447bff64167eee0d258c0c937ef4", "Series S reference"},
+    {"ibm-granite/granite-4.0-h-tiny-GGUF", "granite-4.0-h-tiny-Q3_K_S.gguf", false, "5ec3f4af77fffead37b09984a97625f0f532f6ae2ead65b5019bce6dd8b4d0cd", "Series S reference"},
+    {"unsloth/Phi-4-mini-instruct-GGUF", "Phi-4-mini-instruct-Q4_K_M.gguf", false, "88c00229914083cd112853aab84ed51b87bdf6b9ce42f532d8c85c7c63b1730a", "Series S reference"},
+    {"unsloth/gemma-4-E2B-it-GGUF", "gemma-4-E2B-it-Q3_K_S.gguf", false, "80d155f647d3a896669b1d1605b494b97ee9dbd1dcafd27957394134c280d270", "Series S reference"},
+    {"LiquidAI/LFM2-2.6B-GGUF", "LFM2-2.6B-Q4_K_M.gguf", false, "384bc877b6c37064982f96885bef69e4475919f5969218ed4e3b9399ae0340df", "Series S reference"},
+    {"unsloth/Llama-3.2-3B-Instruct-GGUF", "Llama-3.2-3B-Instruct-Q3_K_S.gguf", false, "81bd392ed38532d17f8be3942ec3237747ccc9d91365e6cc31e060be3f0edac8", "Series S reference"},
+    {"unsloth/Qwen3-1.7B-GGUF", "Qwen3-1.7B-Q4_K_M.gguf", false, "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897", "Series S reference"},
+    {"unsloth/Qwen2.5-Coder-1.5B-Instruct-GGUF", "Qwen2.5-Coder-1.5B-Instruct-Q4_K_M.gguf", false, "5ecd6f45e137154099741291848db7415b5effa1ae69228f20dacea31dbf5ce4", "Series S reference"},
+    {"LiquidAI/LFM2.5-1.2B-Instruct-GGUF", "LFM2.5-1.2B-Instruct-QAD-Q4_0.gguf", true, "bb741ebb106d543e9de114b843a3d3d73d51c74b5801e69da2abde821a0cb3e1", "Series S reference"},
+    {"LiquidAI/LFM2.5-350M-GGUF", "LFM2.5-350M-QAD-Q4_0.gguf", false, "3d10b6ab8fc91a919534b9558e266255aca0bbc7f6d015963599aa9e74e05b1d", "Series S reference"}
+};
 constexpr size_t kLabCount = sizeof(kLabModels) / sizeof(kLabModels[0]);
+constexpr size_t kLabDiscoveryCount = sizeof(kLabDiscoveryModels) / sizeof(kLabDiscoveryModels[0]);
 constexpr size_t kLabLegacyCount = sizeof(kLabLegacyModels) / sizeof(kLabLegacyModels[0]);
 constexpr const char* kLabPreviousFile = "studio-developer-lab-previous.json";
 
@@ -30,14 +53,15 @@ struct LabPlan { const LabModel* models; size_t count; };
 LabPlan lab_plan(JsonObject const& state) {
     auto version=state.GetNamedNumber(L"version",0);
     if(version==1) return {kLabLegacyModels,kLabLegacyCount};
-    st_require(version==2,"Unsupported Developer Lab journal version");
+    if(version==2) return {kLabDiscoveryModels,kLabDiscoveryCount};
+    st_require(version==3,"Unsupported Developer Lab journal version");
     return {kLabModels,kLabCount};
 }
 
 JsonObject lab_new() {
     JsonObject state;
-    st_num(state,L"version",2);
-    st_set(state,L"suite","Discovery");
+    st_num(state,L"version",3);
+    st_set(state,L"suite","Discovery and Series S reference");
     st_set(state,L"campaign",st_id());
     st_set(state,L"status","ready");
     st_set(state,L"phase","idle");
@@ -51,6 +75,8 @@ JsonObject lab_new() {
         st_set(row,L"file",model.file);
         st_set(row,L"status","pending");
         st_bool(row,L"gpuEligible",model.gpu);
+        if(model.group) st_set(row,L"group",model.group);
+        if(model.reference_sha) st_set(row,L"referenceSha256",model.reference_sha);
         row.Insert(L"attempts",JsonArray());
         rows.Append(row);
     }
@@ -112,6 +138,8 @@ std::string lab_model_path(JsonObject const& state,JsonObject const& row,LabMode
     auto sha=st_str(selected,L"sha256"), revision=st_str(selected,L"revision");
     auto size=static_cast<uint64_t>(selected.GetNamedNumber(L"size_bytes"));
     st_require(st_hex(sha,64)&&st_hex(revision,40)&&size>0&&size<=kStudioModelMax,"Invalid model metadata");
+    if(model.reference_sha) st_require(sha==model.reference_sha,
+        "Hugging Face GGUF changed from the upstream reference SHA-256; comparison refused");
     st_set(row,L"sha256",sha);
     st_set(row,L"revision",revision);
     st_num(row,L"sizeBytes",static_cast<double>(size));
