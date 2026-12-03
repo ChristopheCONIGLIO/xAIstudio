@@ -6,6 +6,7 @@ constexpr int kLabContexts[] = {512, 1024, 2048, 4096, 8192, 16384, 32768};
 struct LabModel { const char* repo; const char* file; bool gpu; };
 constexpr LabModel kLabModels[] = {
     {"LiquidAI/LFM2.5-350M-GGUF", "LFM2.5-350M-QAD-Q4_0.gguf", false},
+    {"LiquidAI/LFM2.5-1.2B-Instruct-GGUF", "LFM2.5-1.2B-Instruct-QAD-Q4_0.gguf", true},
     {"Qwen/Qwen2.5-Coder-3B-Instruct-GGUF", "qwen2.5-coder-3b-instruct-q4_k_m.gguf", true},
     {"bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF", "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf", false},
     {"bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF", "Qwen_Qwen3-4B-Instruct-2507-Q5_K_M.gguf", false},
@@ -14,8 +15,7 @@ constexpr LabModel kLabModels[] = {
     {"unsloth/LFM2.5-8B-A1B-GGUF", "LFM2.5-8B-A1B-UD-IQ3_S.gguf", false},
     {"unsloth/Qwen3.5-9B-GGUF", "Qwen3.5-9B-Q3_K_M.gguf", false},
     {"bartowski/Mistral-7B-Instruct-v0.3-GGUF", "Mistral-7B-Instruct-v0.3-Q4_K_M.gguf", false},
-    {"second-state/Qwen2.5-Coder-7B-Instruct-GGUF", "Qwen2.5-Coder-7B-Instruct-Q4_0.gguf", false},
-    {"LiquidAI/LFM2.5-1.2B-Instruct-GGUF", "LFM2.5-1.2B-Instruct-QAD-Q4_0.gguf", true}
+    {"second-state/Qwen2.5-Coder-7B-Instruct-GGUF", "Qwen2.5-Coder-7B-Instruct-Q4_0.gguf", false}
 };
 constexpr size_t kLabCount = sizeof(kLabModels) / sizeof(kLabModels[0]);
 
@@ -186,7 +186,8 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         auto count=session->count_tokens(gp.prompt);
         st_require(count>0 && count+gp.n_predict<requested,"Test prompt cannot fit");
         st_num(trial,L"promptTokensEstimated",count);
-        gp.on_token=[&](std::string_view){sample=std::max(sample,::xllama::working_set_mb());};
+        unsigned sampledTokens=0;
+        gp.on_token=[&](std::string_view){if((sampledTokens++%16)==0)sample=std::max(sample,::xllama::working_set_mb());};
         lab_phase(state,"generate",st_str(row,L"file"));
         auto result=session->generate(gp);
         int actual=session->context_length();
@@ -198,10 +199,12 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         st_num(trial,L"remainingAfterReply",std::max(0,actual-result.n_prompt-result.n_eval));
         st_num(trial,L"sampledWorkingSetMB",sample);
         st_num(trial,L"processPeakMB",result.peak_ws_mb);
+        st_num(trial,L"actualGpuMB",result.gpu_mem_mb);
         st_num(trial,L"prefillMs",result.t_p_eval_ms);
         st_num(trial,L"decodeMs",result.t_eval_ms);
         if (result.t_eval_ms>0) st_num(trial,L"tokensPerSecond",1000.0*result.n_eval/result.t_eval_ms);
         st_num(trial,L"reportedGpuLayers",result.gpu_layers);
+        if (result.d3d12_prefill) st_num(trial,L"gpuPrefillDispatches",result.d3d12_prefill->dispatches);
         if (result.d3d12_decode) st_num(trial,L"gpuDecodeDispatches",result.d3d12_decode->dispatches);
         st_bool(trial,L"tokenLimit",result.hit_token_limit(gp.n_predict));
         auto answer=fmt.postprocess_output(result.output_text);
