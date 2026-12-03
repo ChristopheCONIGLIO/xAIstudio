@@ -562,7 +562,7 @@ body header #workerBadge[data-state="offline"] #workerLabel{color:#777}
 body header #workerBadge[data-state="busy"] #workerLabel{color:#222}
 body header #tabModels,body header #tabConnectors{border-color:#969696}
 @media(max-width:1050px){body header{gap:7px}body header .mode-tabs button{padding:7px 8px;gap:4px}body header .header-right{gap:6px}body header .brand-title{font-size:21px}}
-@media(max-width:950px){body header{height:100px;flex-wrap:wrap;align-content:center;gap:3px 8px}body header .mode-tabs{order:3;flex:1 0 100%;justify-content:center}body header .brand-separator{display:none}}
+@media(max-width:950px){body header{height:100px;flex-wrap:wrap;align-content:center;gap:3px 8px}body header .mode-tabs{order:3;flex:1 0 100%;justify-content:center}body header .brand-separator{display:none}body .layout,body:has(.workflow-mode) .layout{height:calc(100dvh - 100px)}}
 @media(max-width:600px){body header #workerBadge,body header #workerBadge[data-state="busy"]{height:34px;min-width:98px;padding:2px 7px 2px 4px;gap:5px}body header #workerBadge .console-device{width:25px;height:29px}body header #workerLabel{font-size:11px}body header .brand-title{font-size:19px}}
 
 </style></head>
@@ -601,7 +601,7 @@ function setWorkerModel(kind,name=''){workerModelKind=kind==='image'?'image':'ch
 function workerState(connected,busy,checking){return {available:connected&&!busy&&!checking?1:0,total:1,state:checking?'connecting':!connected?'offline':busy?'busy':'ready'}}
 function updateWorker(){
  const el=$('workerBadge'),label=$('workerLabel'),seriesS=workerConsole==='series-s';
- $('consoleX').hidden=seriesS;$('consoleS').hidden=!seriesS;
+ $('consoleX').toggleAttribute('hidden',seriesS);$('consoleS').toggleAttribute('hidden',!seriesS);
  el.dataset.state=!workerConnected?'offline':running?'busy':'ready';
  let value=!workerConnected?'Offline':'Ready';
  if(workerConnected&&running){
