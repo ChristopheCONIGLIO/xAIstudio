@@ -1,4 +1,4 @@
-// Developer Lab: bounded, restartable GGUF benchmark with persistent Studio imports.
+// Developer Lab: bounded, restartable GGUF benchmark with per-model disk cleanup.
 #ifndef XLLAMA_STORE_SKU
 constexpr const char* kLabFile = "studio-developer-lab.json";
 constexpr size_t kLabQuota = 2 * 1024 * 1024;
@@ -115,11 +115,58 @@ void lab_phase(JsonObject const& state,std::string_view phase,std::string_view m
     st_phase(phase,model);
 }
 void lab_cleanup(JsonObject const& state) {
-    auto id=st_str(state,L"ownedDir");
-    if (id.empty()) return;
-    st_require(id.rfind("lab-",0)==0 && st_hex(id.substr(4),24),"Invalid lab-owned path");
-    // Retain legacy lab files as well as persistent Studio imports.
-    st_set(state,L"ownedDir","");
+    auto active=static_cast<int>(state.GetNamedNumber(L"activeIndex",-1));
+    auto plan=lab_plan(state);
+    if(active<0||active>=static_cast<int>(plan.count))return;
+    auto row=state.GetNamedArray(L"models").GetObjectAt(static_cast<uint32_t>(active));
+    auto id=st_str(row,L"modelId"),sha=st_str(row,L"sha256");
+    auto filename=std::string(plan.models[active].file);
+    try {
+        auto permit=acquire_compute_job_or_busy();st_require(static_cast<bool>(permit),"Inference worker busy during cleanup");
+        auto lock=acquire_hub_or_busy();st_require(lock.owns_lock(),"Inference worker busy during cleanup");
+        auto gate=::xllama::ModelDownloader::WriterGate().try_acquire();st_require(gate.owns_lock(),"Model writer busy during cleanup");
+        auto& hub=::xllama::session_hub();
+        if(!id.empty()){
+            st_require(st_valid_id(id)&&st_hex(sha,64)&&st_hf_file(filename),"Invalid benchmark cleanup identity");
+            auto manifest=::xllama::LoadModelManifest();
+            auto entry=::xllama::FindManifestEntry(manifest,::xllama::utf8_to_wstring(id));
+            bool matches=false;
+            if(entry&&entry->kind==L"gguf")for(auto const& f:entry->files)
+                if(::xllama::wstring_to_utf8(f.filename)==filename&&::xllama::wstring_to_utf8(f.sha256)==sha)matches=true;
+            st_require(matches||(!entry&&id=="hf-"+sha.substr(0,32)),"Benchmark model metadata changed; cleanup refused");
+            auto dir=std::filesystem::path(::xllama::resolve_local_path("models/"+id));
+            auto file=dir/::xllama::utf8_to_wstring(filename);
+            bool local=true;
+            if(row.GetNamedBoolean(L"reused",false)){
+                auto resolved=std::filesystem::path(::xllama::resolve_model_path(id))/::xllama::utf8_to_wstring(filename);
+                std::error_code compare;
+                local=std::filesystem::equivalent(resolved,file,compare)&&!compare;
+            }
+            if(local){
+                if(hub.model==id)hub.reset_locked();
+                std::error_code ec;
+                bool deleted=std::filesystem::remove(file,ec);st_require(!ec,"Could not remove benchmark model file");
+                for(auto const& suffix:{L".part",L".previous"}){
+                    std::filesystem::remove(dir/(::xllama::utf8_to_wstring(filename)+suffix),ec);st_require(!ec,"Could not remove benchmark staging file");
+                }
+                std::filesystem::remove(dir/L".complete",ec);st_require(!ec,"Could not clear model completion marker");
+                st_bool(row,L"modelDeleted",deleted);
+                st_set(row,L"cleanup","Local model file removed or already absent; catalogue retained");
+            }else{
+                st_set(row,L"cleanup","External or bundled model retained");
+            }
+        }
+        auto owned=st_str(state,L"ownedDir");
+        if(!owned.empty()){
+            st_require(owned.rfind("lab-",0)==0&&st_hex(owned.substr(4),24),"Invalid legacy lab-owned path");
+            std::error_code ec;
+            std::filesystem::remove_all(std::filesystem::path(::xllama::resolve_local_path("models/"+owned)),ec);
+            st_require(!ec,"Could not remove legacy lab files");
+            st_set(state,L"ownedDir","");
+        }
+    }catch(winrt::hresult_error const& ex){st_set(row,L"cleanupError",winrt::to_string(ex.message()));}
+    catch(std::exception const& ex){st_set(row,L"cleanupError",ex.what());}
+    catch(...){st_set(row,L"cleanupError","Unexpected cleanup failure");}
     lab_save(state);
 }
 std::string lab_model_path(JsonObject const& state,JsonObject const& row,LabModel const& model) {
