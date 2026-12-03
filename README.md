@@ -62,8 +62,15 @@ Conversation settings and workflow text nodes expose a reasoning token budget on
 Open **Settings → General → Developer Lab** to launch the separate Xbox-hosted
 benchmark page. It runs one GGUF at a time, checks memory before allocation,
 tries context sizes up to 32,768 and records short-generation metrics. CPU is
-tested first; GPU comparison is limited to the known LFM 1.2B and Qwen Coder
-3B candidates. The lab does not alter the regular model catalogue and cleans
+tested first; GPU comparison is restricted to designated candidates.
+New campaigns use the three-model Discovery suite (Ministral 3B Q4_K_M,
+Qwen3.5 4B Q4_K_M and Gemma 4 E4B Q3_K_S), with an exploratory GPU comparison
+on Ministral. Existing 11-model journals remain readable and resumable using
+their original plan. Starting a new campaign archives the immediately
+previous campaign as an exportable JSON file. The UI refreshes every two
+seconds, showing the active context, backend, trial count, live memory,
+download progress, recent checkpoint activity and max context reached.
+All multimodal-capable candidates are tested as text-only GGUF sessions. The lab does not alter the regular model catalogue and cleans
 only its own temporary downloads. It checkpoints every trial and skips the
 interrupted model when Core 117 restarts. Stop is cooperative; a current
 network download may need to finish. JSON, CSV and Markdown exports are

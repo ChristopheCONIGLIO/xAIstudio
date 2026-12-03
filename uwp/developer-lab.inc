@@ -4,7 +4,7 @@ constexpr const char* kLabFile = "studio-developer-lab.json";
 constexpr size_t kLabQuota = 2 * 1024 * 1024;
 constexpr int kLabContexts[] = {512, 1024, 2048, 4096, 8192, 16384, 32768};
 struct LabModel { const char* repo; const char* file; bool gpu; };
-constexpr LabModel kLabModels[] = {
+constexpr LabModel kLabLegacyModels[] = {
     {"LiquidAI/LFM2.5-350M-GGUF", "LFM2.5-350M-QAD-Q4_0.gguf", false},
     {"LiquidAI/LFM2.5-1.2B-Instruct-GGUF", "LFM2.5-1.2B-Instruct-QAD-Q4_0.gguf", true},
     {"Qwen/Qwen2.5-Coder-3B-Instruct-GGUF", "qwen2.5-coder-3b-instruct-q4_k_m.gguf", true},
@@ -17,11 +17,27 @@ constexpr LabModel kLabModels[] = {
     {"bartowski/Mistral-7B-Instruct-v0.3-GGUF", "Mistral-7B-Instruct-v0.3-Q4_K_M.gguf", false},
     {"second-state/Qwen2.5-Coder-7B-Instruct-GGUF", "Qwen2.5-Coder-7B-Instruct-Q4_0.gguf", false}
 };
+constexpr LabModel kLabModels[] = {
+    {"unsloth/Ministral-3-3B-Instruct-2512-GGUF", "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf", true},
+    {"unsloth/Qwen3.5-4B-GGUF", "Qwen3.5-4B-Q4_K_M.gguf", false},
+    {"unsloth/gemma-4-E4B-it-GGUF", "gemma-4-E4B-it-Q3_K_S.gguf", false}
+};
 constexpr size_t kLabCount = sizeof(kLabModels) / sizeof(kLabModels[0]);
+constexpr size_t kLabLegacyCount = sizeof(kLabLegacyModels) / sizeof(kLabLegacyModels[0]);
+constexpr const char* kLabPreviousFile = "studio-developer-lab-previous.json";
+
+struct LabPlan { const LabModel* models; size_t count; };
+LabPlan lab_plan(JsonObject const& state) {
+    auto version=state.GetNamedNumber(L"version",0);
+    if(version==1) return {kLabLegacyModels,kLabLegacyCount};
+    st_require(version==2,"Unsupported Developer Lab journal version");
+    return {kLabModels,kLabCount};
+}
 
 JsonObject lab_new() {
     JsonObject state;
-    st_num(state,L"version",1);
+    st_num(state,L"version",2);
+    st_set(state,L"suite","Discovery");
     st_set(state,L"campaign",st_id());
     st_set(state,L"status","ready");
     st_set(state,L"phase","idle");
@@ -44,8 +60,14 @@ JsonObject lab_new() {
 JsonObject lab_read() {
     auto state=st_read(kLabFile);
     if (!state) return lab_new();
-    st_require(state.GetNamedNumber(L"version",0)==1 &&
-        state.GetNamedArray(L"models").Size()==kLabCount,"Unsupported Developer Lab journal");
+    auto plan=lab_plan(state);
+    auto rows=state.GetNamedArray(L"models");
+    st_require(rows.Size()==plan.count,"Invalid Developer Lab journal length");
+    for(size_t i=0;i<plan.count;++i){
+        auto row=rows.GetObjectAt(static_cast<uint32_t>(i));
+        st_require(st_str(row,L"repo")==plan.models[i].repo &&
+                   st_str(row,L"file")==plan.models[i].file,"Invalid Developer Lab model identity");
+    }
     return state;
 }
 void lab_save_locked(JsonObject const& state) {
@@ -59,6 +81,11 @@ void lab_save(JsonObject const& state) {
 void lab_phase(JsonObject const& state,std::string_view phase,std::string_view model={}) {
     st_set(state,L"phase",phase);
     lab_save(state);
+    if (phase=="download") {
+        std::lock_guard<std::mutex> lock(g_studio_mutex);
+        st_num(g_studio_job,L"completed",0);
+        st_num(g_studio_job,L"total",0);
+    }
     st_phase(phase,model);
 }
 void lab_cleanup(JsonObject const& state) {
@@ -244,11 +271,12 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
 }
 void lab_run(JsonObject const& state) {
     auto rows=state.GetNamedArray(L"models");
+    auto plan=lab_plan(state);
     int next=static_cast<int>(state.GetNamedNumber(L"nextIndex",0));
     int active=static_cast<int>(state.GetNamedNumber(L"activeIndex",-1));
-    st_require(next>=0&&next<=static_cast<int>(kLabCount),"Invalid lab checkpoint");
+    st_require(next>=0&&next<=static_cast<int>(plan.count),"Invalid lab checkpoint");
     if (active>=0) {
-        st_require(active==next&&active<static_cast<int>(kLabCount),"Invalid interrupted checkpoint");
+        st_require(active==next&&active<static_cast<int>(plan.count),"Invalid interrupted checkpoint");
         auto row=rows.GetObjectAt(static_cast<uint32_t>(active));
         for (const auto& item:row.GetNamedArray(L"attempts")) {
             auto attempt=item.GetObject();
@@ -265,9 +293,9 @@ void lab_run(JsonObject const& state) {
         st_num(state,L"nextIndex",++next);
         lab_save(state);
     }
-    for (int i=next;i<static_cast<int>(kLabCount)&&!g_studio_stop.load();++i) {
+    for (int i=next;i<static_cast<int>(plan.count)&&!g_studio_stop.load();++i) {
         auto row=rows.GetObjectAt(static_cast<uint32_t>(i));
-        const auto& model=kLabModels[i];
+        const auto& model=plan.models[i];
         st_num(state,L"activeIndex",i);
         st_num(state,L"nextIndex",i);
         st_set(row,L"status","running");
@@ -357,6 +385,8 @@ JsonObject lab_status_locked() {
     st_bool(state,L"stopRequested",g_studio_stop.load()&&g_studio_busy.load());
     st_num(state,L"currentMemoryMB",::xllama::working_set_mb());
     st_num(state,L"memoryLimitMB",::xllama::app_memory_limit_mb());
+    st_num(state,L"nextCampaignModels",kLabCount);
+    st_bool(state,L"hasPrevious",static_cast<bool>(::xllama::read_local_file(kLabPreviousFile)));
     if (g_studio_job&&st_str(g_studio_job,L"kind")=="lab") {
         st_num(state,L"downloadDone",g_studio_job.GetNamedNumber(L"completed",0));
         st_num(state,L"downloadTotal",g_studio_job.GetNamedNumber(L"total",0));

@@ -117,3 +117,25 @@ token counts, finish reason, load time, generation rate, memory limit and
 peak memory (where available), result, and reproducible error.
 
 Keep this log updated with failed as well as successful experiments.
+
+## 2026-12-03 — Developer Lab discovery plan (not yet run)
+
+The first build contains 11 configurations, including controls previously tested
+by xllama. The next campaign intentionally reduces the scope to three model
+variants for which no corresponding console benchmark was found in the
+upstream matrix and benchmark directory. Absence of a record is not proof
+that nobody has tested these models.
+
+| Exact Hugging Face GGUF | Approximate file size | Purpose |
+| --- | ---: | --- |
+| [Ministral 3 3B Instruct Q4_K_M](https://huggingface.co/unsloth/Ministral-3-3B-Instruct-2512-GGUF) | 2.15 GB | Compact instruction model; exploratory CPU/GPU comparison |
+| [Qwen3.5 4B Q4_K_M](https://huggingface.co/unsloth/Qwen3.5-4B-GGUF) | 2.74 GB | Hybrid model, text generation and context capacity |
+| [Gemma 4 E4B IT Q3_K_S](https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF) | 3.86 GB | Heavier model near the current memory budget |
+
+The exact filenames and approximate sizes were checked against public model
+repositories; runtime downloads still require SHA-256, revision and size
+validation. The maximum is 21 CPU context trials plus one exploratory GPU
+trial. Failures reduce this number. Tests verify short generation at an
+allocated context; they do not prove full-context quality or image/audio
+support. Legacy campaigns can resume unchanged, and the previous journal
+can be exported from the new campaign. No new console measurements yet.

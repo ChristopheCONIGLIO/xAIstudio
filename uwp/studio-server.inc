@@ -1498,13 +1498,20 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
             st_init_locked();
             if (action=="status") out=remote?st_remote_pull_status_locked():st_status_locked();
             #ifndef XLLAMA_STORE_SKU
-            else if(action=="labStatus"||action=="labStart"||action=="labResume"||action=="labStop"){
+            else if(action=="labStatus"||action=="labStart"||action=="labResume"||action=="labStop"||action=="labPrevious"){
                 st_require(!remote,"Developer Lab requires the Xbox-hosted interface");
-                if(action=="labStart"){
+                if(action=="labPrevious"){
+                    auto previous=st_read(kLabPreviousFile);
+                    st_require(static_cast<bool>(previous),"No archived campaign");
+                    out.Insert(L"previous",previous);
+                }else if(action=="labStart"){
                     st_require(!g_studio_busy.load(),"Xbox is busy");
                     auto prior=lab_read();
                     st_require(st_str(prior,L"status")!="running"&&st_str(prior,L"ownedDir").empty(),
                         "Resume the interrupted campaign before starting another");
+                    st_require(!g_studio_github_connecting,"Xbox is checking GitHub connection");
+                    if(st_str(prior,L"status")!="ready")
+                        st_write(kLabPreviousFile,prior,kLabQuota);
                     lab_launch_locked(lab_new());
                 }else if(action=="labResume"){
                     auto state=lab_read();
