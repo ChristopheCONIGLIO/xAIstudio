@@ -684,26 +684,83 @@ void st_run_workflow(JsonObject const& request) {
                         st_require(!prompt.empty(),"Empty prompt");
                         auto format=st_str(n,L"outputFormat",L"text"),instruction=prompt;
                         for(auto const& child:g.children.at(id)){auto next=g.nodes.at(child);if(st_str(next,L"type")=="github"&&st_gh_auto(next)&&st_str(next,L"githubAction")=="write")format="files";}
-                        if(format=="files")instruction+="\nReturn only JSON: {\"files\":[{\"path\":\"relative/name.ext\",\"content\":\"complete file contents\"}],\"delete\":[]}. Choose names automatically. Up to 8 file operations total. Include only new or modified complete files in files. Put exact paths in delete ONLY when their removal is explicitly needed and they were provided in the project snapshot. Never delete or overwrite omitted files. All other files are preserved. No patches, no explanation. Keep code compact.";
-                        else if(format!="text"&&!format.empty())instruction+="\nReturn the complete "+format+" file only, not a patch. For HTML include html, head and body closing tags. For js/python use one fenced code block. No explanation.";
+                        std::string htmlPath="index.html";
+                        bool singleHtml=format=="files";
+                        if(singleHtml&&source&&source.HasKey(L"githubSnapshot")){
+                            auto included=source.GetNamedObject(L"githubSnapshot").GetNamedArray(L"included");
+                            std::vector<std::string> candidates;
+                            for(auto const& value:included){
+                                auto path=winrt::to_string(value.GetString());
+                                auto ext=path.substr(path.find_last_of('.')==std::string::npos?path.size():path.find_last_of('.'));
+                                std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+                                if(ext==".html"||ext==".htm")candidates.push_back(path);
+                            }
+                            singleHtml=candidates.size()==1&&included.Size()==1;
+                            if(singleHtml)htmlPath=candidates.front();
+                        }
+                        if(format=="files"){
+                            if(singleHtml&&source&&source.HasKey(L"githubSnapshot")){
+                                JsonObject project{nullptr};
+                                if(JsonObject::TryParse(winrt::to_hstring(input),project)&&project&&project.HasKey(L"files")){
+                                    auto files=project.GetNamedArray(L"files");
+                                    if(files.Size()==1)instruction=st_prompt(st_str(n,L"prompt"),"File: "+htmlPath+"\n"+st_str(files.GetObjectAt(0),L"content"));
+                                }
+                            }
+                            if(singleHtml)instruction+="\nFor a self-contained web page, return the complete HTML in a single html code block. No JSON escaping or explanation. Include the closing </html> tag. Keep it very compact. For multiple files or other formats, return JSON with files [{path,content}] and optional delete [].";
+                            else instruction+="\nReturn JSON: {\"files\":[{\"path\":\"relative/name.ext\",\"content\":\"complete file contents\"}],\"delete\":[]}. Up to 8 operations. Include only new or modified complete files. Delete only explicitly requested paths present in the snapshot. No patches or explanation. Keep code compact.";
+                        }else if(format!="text"&&!format.empty())instruction+="\nReturn the complete "+format+" file only, not a patch. For HTML include html, head and body closing tags. For js/python use one fenced code block. No explanation.";
                         st_set(rec,L"requestPrompt",instruction);
                         JsonObject result{nullptr};std::string answer;
-                        for(int attempt=0;attempt<(format=="text"||format.empty()?1:3);++attempt){
+                        std::string failure="Invalid output format";
+                        for(int attempt=0;attempt<(format=="text"||format.empty()?1:2);++attempt){
                             if(attempt)st_phase("text",model);
-                            auto payload=st_text_payload(model,instruction+(attempt?"\nPrevious response was incomplete or invalid. Return the complete valid output in the requested format.":""),temp);st_apply_reasoning_budget(payload,n,model);result=st_chat(payload,true);
-                            if(format=="files"){auto bundle=st_gh_bundle(st_chat_answer(result));answer=bundle?winrt::to_string(bundle.Stringify()):"";}
-                            else answer=st_clean_code(st_chat_answer(result),format);
+                            auto retry=singleHtml?"\nPrevious output failed. For HTML return only one complete HTML code block; make it shorter.":"\nPrevious output failed. Return complete valid output in the requested format.";
+                            auto payload=st_text_payload(model,instruction+(attempt?retry:""),temp);
+                            st_apply_reasoning_budget(payload,n,model);
+                            st_set(rec,L"requestPrompt",st_str(payload.GetNamedArray(L"messages").GetObjectAt(0),L"content"));
+                            result=st_chat(payload,true);
+                            const auto raw=st_chat_answer(result);
                             auto finish=st_str(result.GetNamedArray(L"choices").GetObjectAt(0),L"finish_reason");
-                            if(!answer.empty()&&(format=="text"||format.empty()||finish!="length"))break;
+                            st_num(rec,L"http",200);
+                            st_num(rec,L"attempts",attempt+1);
+                            if(result.HasKey(L"usage")){
+                                auto usage=result.GetNamedObject(L"usage");
+                                st_num(rec,L"tokens",usage.GetNamedNumber(L"completion_tokens",0));
+                                st_num(rec,L"promptTokens",usage.GetNamedNumber(L"prompt_tokens",0));
+                            }
+                            if(result.HasKey(L"studio_budget"))rec.Insert(L"budget",result.GetNamedValue(L"studio_budget"));
+                            st_set(rec,L"finish",finish);
+                            bool completeHtml=false;
+                            if(format=="files"){
+                                auto bundle=st_gh_bundle(raw);
+                                if(singleHtml&&bundle){
+                                    auto files=bundle.GetNamedArray(L"files");
+                                    auto rawHtml=st_clean_code(raw,"html");
+                                    auto json=st_clean_code(raw,"json");
+                                    if(json.empty()&&!rawHtml.empty()&&files.Size()==1&&bundle.GetNamedArray(L"delete").Size()==0){
+                                        auto file=files.GetObjectAt(0);
+                                        if(st_str(file,L"path")=="index.html"&&st_str(file,L"content")==rawHtml){
+                                            st_set(file,L"path",htmlPath);
+                                            completeHtml=true;
+                                        }
+                                    }
+                                }
+                                answer=bundle?winrt::to_string(bundle.Stringify()):"";
+                            }else answer=st_clean_code(raw,format);
+                            if(!answer.empty()&&(format=="text"||format.empty()||finish!="length"||completeHtml)){
+                                if(rec.HasKey(L"rawOutput"))rec.Remove(L"rawOutput");
+                                if(rec.HasKey(L"rawOutputTruncated"))rec.Remove(L"rawOutputTruncated");
+                                break;
+                            }
+                            failure=finish=="length"?"Token budget reached before a complete file was accepted":raw.empty()?"Model returned an empty answer":"Model output could not be parsed as complete project files";
+                            auto wide=winrt::to_hstring(raw);
+                            st_set(rec,L"rawOutput",winrt::to_string(wide.substr(0,std::min<uint32_t>(wide.size(),32000u))));
+                            st_bool(rec,L"rawOutputTruncated",wide.size()>32000u);
                             answer.clear();
                         }
-                        st_require(!answer.empty(),"Invalid or incomplete model output; no commit");
+                        st_require(!answer.empty(),(failure+"; no commit").c_str());
                         if(source&&source.HasKey(L"githubSnapshot"))rec.Insert(L"githubSnapshot",source.GetNamedValue(L"githubSnapshot"));
-                        st_set(rec,L"output",answer); st_num(rec,L"http",200);
-                        if (result.HasKey(L"usage")) st_num(rec,L"tokens",
-                            result.GetNamedObject(L"usage").GetNamedNumber(L"completion_tokens",0));
-                        if (result.HasKey(L"studio_budget")) rec.Insert(L"budget",result.GetNamedValue(L"studio_budget"));
-                        st_set(rec,L"finish",st_str(result.GetNamedArray(L"choices").GetObjectAt(0),L"finish_reason"));
+                        st_set(rec,L"output",answer);
                     } else if(type=="github"){
                         size_t budget=12000;std::string nextPrompt;
                         for(auto const& child:g.children.at(id)){auto next=g.nodes.at(child);if(st_str(next,L"type")!="text")continue;nextPrompt+=" "+st_str(next,L"prompt");auto nextModel=st_str(next,L"model");if(nextModel.empty())nextModel=default_model;auto descriptor=st_model(nextModel);if(descriptor){auto ctx=static_cast<int>(descriptor.GetNamedNumber(L"n_ctx",2048));auto limit=std::max(256,ctx*3/2-600-static_cast<int>(st_str(next,L"prompt").size()));budget=std::min(budget,static_cast<size_t>(limit));}}
