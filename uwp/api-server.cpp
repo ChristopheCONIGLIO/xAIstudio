@@ -1188,7 +1188,8 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
                                const ::xllama::OllamaRequest* native, const ::xllama::ReasoningDecision& reasoning,
                                std::atomic<bool>* studio_abort = nullptr,
                                std::function<void(std::string_view, std::string_view)> studio_progress = {},
-                               std::function<void()> studio_token = {}) {
+                               std::function<void()> studio_token = {},
+                               std::function<void(int,int)> studio_context = {}) {
     const bool thinking = reasoning.thinking;
     // A tool proposal is parsed here and executed by the client. This process
     // does not run tools. Plain chat (no schema, empty tools, tool_choice none)
@@ -1418,6 +1419,7 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
                                  " oldest message(s) to fit n_ctx " + std::to_string(policy_n_ctx) +
                                  "\n");
         gp.prompt = fit.prompt;
+        if(studio_context)studio_context(fit.n_tokens,policy_n_ctx);
     }
     fill_sampling(fields, model_sampling, gp);
     // Client-supplied stop: a string or an array of strings, added to the
