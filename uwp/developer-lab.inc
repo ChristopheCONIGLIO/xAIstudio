@@ -1,4 +1,4 @@
-// Developer Lab: private, bounded, restartable GGUF benchmark.
+// Developer Lab: bounded, restartable GGUF benchmark with persistent Studio imports.
 #ifndef XLLAMA_STORE_SKU
 constexpr const char* kLabFile = "studio-developer-lab.json";
 constexpr size_t kLabQuota = 2 * 1024 * 1024;
@@ -154,27 +154,36 @@ std::string lab_model_path(JsonObject const& state,JsonObject const& row,LabMode
             std::error_code ec;
             if (std::filesystem::file_size(path,ec)!=size || ec) continue;
             st_bool(row,L"reused",true);
+            st_set(row,L"modelId",id);
             lab_save(state);
             return path.string();
         }
     }
-    auto id="lab-"+st_id();
-    auto path=std::filesystem::path(::xllama::resolve_local_path("models/"+id));
-    st_require(!std::filesystem::exists(path),"Lab directory collision");
-    st_set(state,L"ownedDir",id);
+    auto id=st_str(selected,L"id");
+    st_require(id=="hf-"+sha.substr(0,32),"Invalid persistent model identifier");
     st_bool(row,L"reused",false);
+    st_set(row,L"modelId",id);
     lab_phase(state,"download",model.file);
-    ::xllama::ManifestEntry entry;
-    entry.name=::xllama::utf8_to_wstring(id);
-    entry.kind=L"gguf";
-    entry.hf_base_url=::xllama::utf8_to_wstring("https://huggingface.co/"+std::string(model.repo)+"/resolve/"+revision);
-    ::xllama::ModelFile file;
-    file.filename=::xllama::utf8_to_wstring(model.file);
-    file.sha256=::xllama::utf8_to_wstring(sha);
-    file.approx_bytes=size;
-    entry.files.push_back(file);
-    st_download(entry,true);
-    return (path/file.filename).string();
+    auto manifest=::xllama::LoadModelManifest();
+    auto existing=::xllama::FindManifestEntry(manifest,::xllama::utf8_to_wstring(id));
+    if (existing) {
+        st_require(existing->kind==L"gguf"&&existing->files.size()==1&&
+                   ::xllama::wstring_to_utf8(existing->files.front().filename)==model.file&&
+                   ::xllama::wstring_to_utf8(existing->files.front().sha256)==sha,
+                   "Existing model identifier has different metadata");
+        st_download(*existing,true);
+    } else {
+        st_bool(selected,L"confirmed",true);
+        st_hf_import(selected);
+    }
+    auto path=std::filesystem::path(::xllama::resolve_local_path("models/"+id))/::xllama::utf8_to_wstring(model.file);
+    std::error_code ec;
+    auto installedSize=std::filesystem::file_size(path,ec);
+    st_require(!ec&&installedSize==size,"Persistent model file missing or incomplete");
+    st_require(::xllama::IsModelProvisioned(::xllama::utf8_to_wstring(id),{::xllama::utf8_to_wstring(model.file)}),
+               "Persistent model is not provisioned");
+    lab_save(state);
+    return path.string();
 }
 bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& path,
                int requested,int gpu) {
