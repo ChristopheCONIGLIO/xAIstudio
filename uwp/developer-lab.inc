@@ -372,7 +372,7 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         auto verdict=::xllama::admit_session_memory(*estimate,requested,baseline,budget,video.current_mb,video.budget_mb);
         st_require(verdict.ok,verdict.message.c_str());
         st_require(baseline<budget && estimate->host_mb()<budget-baseline &&
-                   budget-baseline-estimate->host_mb()>=256,"Lab safety margin (256 MB) would be exceeded");
+                   budget-baseline-estimate->host_mb()>=512,"Lab safety margin (512 MB) would be exceeded");
         if(estimateOnly){
             st_set(trial,L"status","estimated");
             st_set(trial,L"stage","complete");

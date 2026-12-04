@@ -322,7 +322,7 @@ StudioGraph st_graph(JsonObject const& w, bool execute) {
                    std::abs(y)<=1000000 && std::isfinite(temp) && temp>=0 && temp<=2,
                    "Invalid node parameters");
         if(type=="audioInput")st_require(st_str(n,L"audio").size()<=4*1024*1024,"Audio input too large");
-        if(type=="githubAgent")st_require(st_str(n,L"githubRepo").empty()||st_gh_repo(st_str(n,L"githubRepo")),"Invalid GitHub agent repository");
+        if(type=="githubAgent"){st_require(st_str(n,L"githubRepo").empty()||st_gh_repo(st_str(n,L"githubRepo")),"Invalid GitHub agent repository");auto mode=st_str(n,L"mcpMode",L"auto");st_require(mode=="auto"||mode=="native"||mode=="system"||mode=="user","Invalid MCP mode");}
         if(type=="github"){
             auto action=st_str(n,L"githubAction",L"read"),repo=st_str(n,L"githubRepo"),file=st_str(n,L"githubPath",L"index.html");
             st_require((repo.empty()||st_gh_repo(repo))&&(st_gh_auto(n)||st_gh_path(file))&&(action=="read"||action=="write"||action=="list"||action=="reset"),"Invalid GitHub node");
@@ -514,6 +514,7 @@ void st_apply_reasoning_budget(JsonObject const& payload,JsonObject const& setti
     auto descriptor=st_model(model);
     if(!descriptor)return;
     auto caps=descriptor.GetNamedObject(L"capabilities",JsonObject());
+    if(budget==0&&caps.GetNamedBoolean(L"reasoning_control",false)){st_set(payload,L"reasoning_effort","none");return;}
     if(!caps.GetNamedBoolean(L"reasoning_budget",false))return;
     if(!caps.GetNamedBoolean(L"reasoning",false)){
         if(!caps.GetNamedBoolean(L"reasoning_control",false))return;
@@ -825,6 +826,8 @@ std::string st_github_agent(JsonObject const& n,std::string const& task,std::str
     throw std::runtime_error("GitHub agent step limit reached (20); no commit");
 }
 
+#include "studio-mcp.inc"
+
 void st_run_workflow(JsonObject const& request) {
     JsonObject lib{nullptr};
     { std::lock_guard<std::mutex> lock(g_studio_mutex); lib=st_read("studio-workflows.json"); }
@@ -994,7 +997,7 @@ void st_run_workflow(JsonObject const& request) {
                         if(source&&source.HasKey(L"githubSnapshot"))rec.Insert(L"githubSnapshot",source.GetNamedValue(L"githubSnapshot"));
                         st_set(rec,L"output",answer);
                     } else if(type=="githubAgent"){
-                        st_set(rec,L"output",st_github_agent(n,prompt,model,temp,rec,lib));
+                        st_set(rec,L"output",st_mcp_agent(n,prompt,model,temp,rec,lib));
                     } else if(type=="github"){
                         size_t budget=12000;std::string nextPrompt;
                         for(auto const& child:g.children.at(id)){auto next=g.nodes.at(child);if(st_str(next,L"type")!="text")continue;nextPrompt+=" "+st_str(next,L"prompt");auto nextModel=st_str(next,L"model");if(nextModel.empty())nextModel=default_model;auto descriptor=st_model(nextModel);if(descriptor){auto ctx=static_cast<int>(descriptor.GetNamedNumber(L"n_ctx",2048));auto limit=std::max(256,ctx*3/2-600-static_cast<int>(st_str(next,L"prompt").size()));budget=std::min(budget,static_cast<size_t>(limit));}}
@@ -1583,6 +1586,19 @@ void st_remove_import(JsonObject const& request) {
     st_write("studio-models.json",root,1024*1024);
 }
 
+void st_set_model_context(JsonObject const& request){
+    auto id=st_str(request,L"model");auto ctx=request.GetNamedNumber(L"n_ctx",0);
+    st_require(st_valid_id(id)&&id.rfind("hf-",0)==0&&std::isfinite(ctx)&&ctx>=512&&ctx<=1048576&&std::floor(ctx)==ctx,"Invalid imported model context");
+    auto root=st_read("studio-models.json");st_require(static_cast<bool>(root),"Local catalogue is empty");
+    JsonObject selected{nullptr};
+    for(auto const& item:root.GetNamedArray(L"models")){auto row=item.GetObject();if(st_str(row,L"name")==id&&st_str(row,L"kind")=="gguf"){selected=row;break;}}
+    st_require(static_cast<bool>(selected),"Unknown GGUF import");
+    auto permit=acquire_compute_job_or_busy();st_require(static_cast<bool>(permit),"Inference worker busy");
+    auto lock=acquire_hub_or_busy();st_require(lock.owns_lock(),"Inference worker busy");
+    auto& hub=::xllama::session_hub();if(hub.model==id)hub.reset_locked();
+    st_num(selected,L"n_ctx",ctx);st_write("studio-models.json",root,1024*1024);
+}
+
 void st_run_pull(JsonObject const& request) {
     if (st_str(request,L"provider")=="huggingface") {st_hf_import(request);return;}
     if (st_str(request,L"provider")=="hfImage") {st_hf_image_import(request);return;}
@@ -1923,6 +1939,9 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
                     session.Insert(L"images",JsonArray()); st_num(session,L"updated",st_epoch_ms());
                     st_save_sessions(root);
                 }
+            } else if (action=="setModelContext") {
+                st_require(!remote&&!g_studio_busy.load(),"Context settings require idle Xbox-hosted studio");
+                st_set_model_context(request);
             } else if (action=="removeModel") {
                 st_require(!g_studio_busy.load(),"Studio is running");
                 st_remove_import(request);
