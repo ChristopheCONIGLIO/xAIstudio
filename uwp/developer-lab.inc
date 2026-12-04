@@ -56,13 +56,13 @@ LabPlan lab_plan(JsonObject const& state) {
     auto version=state.GetNamedNumber(L"version",0);
     if(version==1) return {kLabLegacyModels,kLabLegacyCount};
     if(version==2) return {kLabDiscoveryModels,kLabDiscoveryCount};
-    st_require(version==3||version==4||version==5,"Unsupported Developer Lab journal version");
+    st_require(version==3||version==4||version==5||version==6,"Unsupported Developer Lab journal version");
     return {kLabModels,kLabCount};
 }
 
 JsonObject lab_new() {
     JsonObject state;
-    st_num(state,L"version",5);
+    st_num(state,L"version",6);
     st_set(state,L"suite","Discovery and Series S reference");
     st_set(state,L"campaign",st_id());
     st_set(state,L"status","ready");
@@ -230,12 +230,24 @@ std::string lab_model_path(JsonObject const& state,JsonObject const& row,LabMode
     return path.string();
 }
 // Local fixtures: proposed MCP calls are validated, never dispatched.
-bool lab_mcp(JsonObject const& trial, bool agents,
-             std::function<std::string(std::string const&,int)> const& ask) {
-    const std::string catalog=R"LAB(Simulated GitHub MCP tools/list response (selected tools, compact schemas):
-{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"list_branches","description":"List repository branches","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"}},"required":["owner","repo"]}},{"name":"get_file_contents","description":"Read file or list directory","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"path":{"type":"string"},"ref":{"type":"string"}},"required":["owner","repo"]}},{"name":"search_code","description":"Search code by query","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}},{"name":"create_branch","description":"Create branch","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"from_branch":{"type":"string"}},"required":["owner","repo","branch"]}},{"name":"push_files","description":"Commit complete files to a branch","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"message":{"type":"string"},"files":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}},"required":["owner","repo","branch","message","files"]}},{"name":"get_commit","description":"Read commit","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"sha":{"type":"string"}},"required":["owner","repo","sha"]}},{"name":"delete_file","description":"Delete repository file","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"path":{"type":"string"},"message":{"type":"string"}},"required":["owner","repo","branch","path","message"]}},{"name":"list_commits","description":"List commits","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"sha":{"type":"string"}},"required":["owner","repo"]}},{"name":"search_repositories","description":"Search repositories","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}]}}
-Return exactly one JSON object with the proposed tools/call params: {"name":"tool_name","arguments":{...}}. Do not execute anything.
-)LAB";
+constexpr const char* kLabMcpSchema=R"LAB({"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"list_branches","description":"List repository branches","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"}},"required":["owner","repo"]}},{"name":"get_file_contents","description":"Read file or list directory","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"path":{"type":"string"},"ref":{"type":"string"}},"required":["owner","repo"]}},{"name":"search_code","description":"Search code by query","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}},{"name":"create_branch","description":"Create branch","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"from_branch":{"type":"string"}},"required":["owner","repo","branch"]}},{"name":"push_files","description":"Commit complete files to a branch","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"message":{"type":"string"},"files":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}},"required":["owner","repo","branch","message","files"]}},{"name":"get_commit","description":"Read commit","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"sha":{"type":"string"}},"required":["owner","repo","sha"]}},{"name":"delete_file","description":"Delete repository file","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"path":{"type":"string"},"message":{"type":"string"}},"required":["owner","repo","branch","path","message"]}},{"name":"list_commits","description":"List commits","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"sha":{"type":"string"}},"required":["owner","repo"]}},{"name":"search_repositories","description":"Search repositories","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}]}})LAB";
+std::vector<::xllama::ToolSpec> lab_mcp_tools(){
+    auto data=JsonObject::Parse(winrt::to_hstring(kLabMcpSchema));
+    std::vector<::xllama::ToolSpec> tools;
+    for(auto const& item:data.GetNamedObject(L"result").GetNamedArray(L"tools")){
+        auto tool=item.GetObject();
+        tools.push_back({st_str(tool,L"name"),st_str(tool,L"description"),
+                         winrt::to_string(tool.GetNamedObject(L"inputSchema").Stringify())});
+    }
+    return tools;
+}
+
+int lab_mcp(JsonObject const& trial, bool agents, std::string const& mode,
+             std::function<std::string(std::string const&,std::string const&,int)> const& ask) {
+    const std::string catalog=mode.rfind("native/",0)==0?
+        "Choose the appropriate available GitHub tool for the task. Propose a single tool call. Do not execute anything.\n":
+        std::string("Simulated GitHub MCP tools/list response (selected tools, compact schemas):\n")+kLabMcpSchema+
+        "\nReturn exactly one JSON object with the proposed tools/call params: {\"name\":\"tool_name\",\"arguments\":{...}}. Do not execute anything.\n";
     const std::string guide=agents?
         "AGENTS.md:\nSource files are under web/src, not src. Create branches as fix/<task-slug>. Never write main. Commit message format: Fix: <task-slug>.\n":"";
     const std::string dir=agents?"web/src":"src";
@@ -266,7 +278,8 @@ Return exactly one JSON object with the proposed tools/call params: {"name":"too
         st_set(detail,L"tool",steps[i].name);
         bool ok=false;
         try{
-            auto answer=ask(catalog+guide+"\nTask: "+steps[i].task,384);
+            auto task=guide+"\nTask: "+steps[i].task;
+            auto answer=mode=="user"?ask("",catalog+task,384):ask(catalog,task,384);
             st_set(detail,L"answer",answer.substr(0,2048));
             JsonObject call{nullptr};
             if(JsonObject::TryParse(winrt::to_hstring(answer),call)&&call&&st_str(call,L"name")==steps[i].name){
@@ -298,10 +311,14 @@ Return exactly one JSON object with the proposed tools/call params: {"name":"too
         if(ok)++passed;
         details.Append(detail);
     }
-    trial.Insert(agents?L"mcpAgentsDetails":L"mcpDetails",details);
-    st_num(trial,agents?L"mcpAgentsPassed":L"mcpPassed",passed);
-    st_num(trial,agents?L"mcpAgentsTotal":L"mcpTotal",steps.size());
-    return passed==static_cast<int>(steps.size());
+    JsonObject result;
+    st_set(result,L"mode",mode);
+    st_num(result,L"passed",passed);
+    st_num(result,L"total",steps.size());
+    st_bool(result,L"pass",passed==static_cast<int>(steps.size()));
+    result.Insert(L"details",details);
+    trial.GetNamedArray(agents?L"mcpAgentsModes":L"mcpModes").Append(result);
+    return passed;
 }
 
 bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& path,
@@ -310,7 +327,7 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
     st_num(trial,L"requestedContext",requested);
     st_num(trial,L"requestedGpuLayers",gpu);
     st_set(trial,L"status","running");
-    st_set(trial,L"protocol","filled-context-v2");
+    st_set(trial,L"protocol","filled-context-v3");
     st_set(trial,L"kind",estimateOnly?"estimate":quality?"quality":"stress");
     st_set(trial,L"started",st_now());
     row.GetNamedArray(L"attempts").Append(trial);
@@ -484,9 +501,9 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
                 catch(...){st_bool(trial,key,false);}
                 lab_save(state);
             };
-            auto ask=[&](std::string const& user,int limit){
+            auto ask=[&](std::string const& system,std::string const& user,int limit){
                 ::xllama::GenerateParams q;
-                q.prompt=fmt.render_prompt("",{},user);
+                q.prompt=fmt.render_prompt(system,{},user);
                 auto n=session->count_tokens(q.prompt);
                 st_require(n>0&&n+16<actual,"Insufficient context for quality test");
                 q.n_predict=std::min(limit,actual-n-4);
@@ -503,16 +520,71 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
             });
             lab_phase(state,"quality-code",st_str(row,L"file"));
             record(L"codeShapePass",[&]{
-                auto code=ask("Return only a JavaScript function add(a,b) that returns a+b. No markdown.",256);
+                auto code=ask("","Return only a JavaScript function add(a,b) that returns a+b. No markdown.",256);
                 st_set(trial,L"codeAnswer",code.substr(0,2048));
                 return std::regex_match(code,std::regex(R"(\s*function\s+add\s*\(\s*a\s*,\s*b\s*\)\s*\{\s*return\s+a\s*\+\s*b\s*;?\s*\}\s*)"));
             });
-            lab_phase(state,"quality-mcp",st_str(row,L"file"));
-            record(L"mcpPass",[&]{return lab_mcp(trial,false,ask);});
-            if(actual>=kLabAgentsMinContext&&!g_studio_stop.load()){
-                lab_phase(state,"quality-mcp-agents",st_str(row,L"file"));
-                record(L"mcpAgentsPass",[&]{return lab_mcp(trial,true,ask);});
-            }
+            const bool dedicated=fmt.system_style==::xllama::SystemStyle::DedicatedTurn&&!fmt.system_tag.empty();
+            st_bool(trial,L"mcpDedicatedSystem",dedicated);
+            bool native=false;
+            std::vector<::xllama::ToolSpec> tools;
+            try{
+                tools=lab_mcp_tools();
+                native=session->resident_llama_model()&&::xllama::chat_template_renders_tools(::xllama::gguf_chat_template(path));
+            }catch(...){}
+            st_bool(trial,L"mcpNativeAvailable",native);
+            auto nativeAsk=[&](std::string const& system,std::string const& user,int limit){
+                using namespace ::xllama;
+                std::vector<ChatMessage> messages;
+                ChatMessage first;
+                if(dedicated){first.role=ChatRole::System;first.content=system;messages.push_back(first);}
+                ChatMessage task;task.role=ChatRole::User;task.content=dedicated?user:system+"\n"+user;
+                messages.push_back(task);
+                auto rendered=render_tool_prompt(session->resident_llama_model(),false,"",messages,tools,ToolChoice::Auto,"");
+                st_require(rendered.ok,rendered.error.c_str());
+                GenerateParams q;
+                q.prompt=std::move(rendered.prompt);
+                q.stop_sequences=std::move(rendered.stop_sequences);
+                q.preserved_tokens=std::move(rendered.preserved_tokens);
+                q.grammar=std::move(rendered.grammar);
+                auto n=session->count_tokens(q.prompt);
+                st_require(n>0&&n+16<actual,"Insufficient context for native tool test");
+                q.n_predict=std::min(limit,actual-n-4);
+                q.temperature=0.1f;q.seed=42;q.abort_flag=&g_studio_stop;q.stall_timeout_s=180;
+                auto out=session->generate(q);
+                st_require(out.success&&out.n_eval>0,"Native tool generation failed");
+                auto parsed=parse_tool_generation(session->resident_llama_model(),false,"",messages,tools,ToolChoice::Auto,"",out.output_text,out.hit_token_limit(q.n_predict));
+                st_require(!parsed.parser_threw&&parsed.calls.size()==1&&parsed.calls.front().complete,"No single complete native tool call");
+                JsonObject call;
+                st_set(call,L"name",parsed.calls.front().name);
+                call.Insert(L"arguments",JsonObject::Parse(winrt::to_hstring(parsed.calls.front().arguments)));
+                return winrt::to_string(call.Stringify());
+            };
+            auto testMcp=[&](bool agents){
+                auto modesKey=agents?L"mcpAgentsModes":L"mcpModes";
+                trial.Insert(modesKey,JsonArray());
+                int best=0;
+                std::string winners,bestModes;
+                auto run=[&](std::string const& mode,auto const& fn){
+                    if(g_studio_stop.load())return;
+                    lab_phase(state,(agents?"quality-mcp-agents-":"quality-mcp-")+mode,st_str(row,L"file"));
+                    int score=lab_mcp(trial,agents,mode,fn);
+                    if(score>best){best=score;bestModes=mode;}
+                    else if(score==best){if(!bestModes.empty())bestModes+=", ";bestModes+=mode;}
+                    if(score==6){if(!winners.empty())winners+=", ";winners+=mode;}
+                    lab_save(state);
+                };
+                if(dedicated)run("system",ask);
+                run("user",ask);
+                if(native)run(dedicated?"native/system":"native/user",nativeAsk);
+                st_num(trial,agents?L"mcpAgentsPassed":L"mcpPassed",best);
+                st_num(trial,agents?L"mcpAgentsTotal":L"mcpTotal",6);
+                st_set(trial,agents?L"mcpAgentsMode":L"mcpMode",winners.empty()?bestModes:winners);
+                return best==6;
+            };
+            record(L"mcpPass",[&]{return testMcp(false);});
+            if(actual>=kLabAgentsMinContext&&!g_studio_stop.load())
+                record(L"mcpAgentsPass",[&]{return testMcp(true);});
             st_set(trial,L"stage","complete");
             st_set(trial,L"status",g_studio_stop.load()?"stopped":actual<requested?"capped":"passed");
         }
