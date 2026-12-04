@@ -700,7 +700,7 @@ void lab_run(JsonObject const& state) {
                     (st_str(t,L"status")=="passed"||st_str(t,L"status")=="capped"))safe=std::max(safe,actual);
             }
             st_num(row,gpu?L"maxGpuContext":L"maxStressContext",safe);if(!gpu)st_num(row,L"maxContext",safe);
-            st_set(row,L"error","Recovering once with a reduced context ceiling: "+std::to_string(cap));
+            st_set(row,L"recoveryNote","Recovering once with a reduced context ceiling: "+std::to_string(cap));st_set(row,L"error","");
             st_set(row,L"status","pending");
             st_num(state,L"activeIndex",-1);lab_save(state);
         }else{

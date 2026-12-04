@@ -251,7 +251,7 @@ std::string st_mcp_agent(JsonObject const& n,std::string const& task,std::string
         JsonObject payload;st_set(payload,L"model",model);st_num(payload,L"temperature",temp);st_num(payload,L"max_tokens",std::min(ctx-1,budget));payload.Insert(L"messages",history);
         if(mode=="native"){payload.Insert(L"tools",defs);st_set(payload,L"tool_choice","auto");}
         if(n.GetNamedNumber(L"reasoningBudget",0)==0&&caps.GetNamedBoolean(L"reasoning_control",false))st_set(payload,L"reasoning_effort","none");
-        else st_apply_reasoning_budget(payload,n,model);
+        else st_apply_reasoning_budget(payload,n,model,0);
         JsonObject result{nullptr},message{nullptr},args{nullptr};std::string name,raw;bool final=false;
         try{
             result=st_chat(payload,true);
