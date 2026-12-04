@@ -14,8 +14,10 @@ std::string st_mcp_string(JsonObject const& obj,const wchar_t* key){
 JsonObject st_mcp_match(std::string const& body,int id){
     auto parse=[&](std::string const& text)->JsonObject{
         JsonObject j{nullptr};
-        if(JsonObject::TryParse(winrt::to_hstring(text),j)&&j&&st_mcp_string(j,L"jsonrpc")=="2.0"&&
-            j.HasKey(L"id")&&j.GetNamedValue(L"id").ValueType()==JsonValueType::Number&&j.GetNamedNumber(L"id")==id)return j;
+        try{
+            if(JsonObject::TryParse(winrt::to_hstring(text),j)&&j&&st_mcp_string(j,L"jsonrpc")=="2.0"&&
+                j.HasKey(L"id")&&j.GetNamedValue(L"id").ValueType()==JsonValueType::Number&&j.GetNamedNumber(L"id")==id)return j;
+        }catch(...){}
         return nullptr;
     };
     if(auto j=parse(body))return j;
@@ -177,6 +179,21 @@ JsonObject st_mcp_validate(std::string const& name,JsonObject const& args,JsonAr
     }
     return args;
 }
+std::string st_mcp_commit_sha(JsonObject const& result,std::string const& branch){
+    auto extract=[&](JsonObject const& obj){
+        if(!obj||st_mcp_string(obj,L"ref")!="refs/heads/"+branch)return std::string{};
+        auto commit=obj.GetNamedObject(L"object",JsonObject());auto sha=st_mcp_string(commit,L"sha");
+        return st_mcp_string(commit,L"type")=="commit"&&std::regex_match(sha,std::regex("[a-fA-F0-9]{40}"))?sha:std::string{};
+    };
+    if(auto sha=extract(result);!sha.empty())return sha;
+    if(result.HasKey(L"structuredContent")&&result.GetNamedValue(L"structuredContent").ValueType()==JsonValueType::Object)
+        if(auto sha=extract(result.GetNamedObject(L"structuredContent"));!sha.empty())return sha;
+    for(auto const& item:result.GetNamedArray(L"content",JsonArray())){
+        auto text=st_mcp_string(item.GetObject(),L"text");JsonObject obj{nullptr};
+        if(JsonObject::TryParse(winrt::to_hstring(text),obj)&&obj)if(auto sha=extract(obj);!sha.empty())return sha;
+    }
+    return {};
+}
 std::string st_mcp_observation(JsonObject const& result,std::string const& token,int ctx,bool write){
     auto value=st_mcp_redact(winrt::to_string(result.Stringify()),token);
     size_t limit=static_cast<size_t>(std::min(80000,std::max(1200,(ctx-400)*2)));
@@ -242,7 +259,7 @@ std::string st_mcp_agent(JsonObject const& n,std::string const& task,std::string
             auto finish=st_str(choice,L"finish_reason");st_set(entry,L"finish",finish);st_set(rec,L"finish",finish);st_num(rec,L"http",200);
             st_set(entry,L"response",st_mcp_redact(winrt::to_string(message.Stringify()),token));
             auto usage=result.GetNamedObject(L"usage",JsonObject());auto pt=usage.GetNamedNumber(L"prompt_tokens",0),ct=usage.GetNamedNumber(L"completion_tokens",0);
-            st_num(entry,L"promptTokens",pt);st_num(entry,L"tokens",ct);st_num(rec,L"promptTokens",rec.GetNamedNumber(L"promptTokens",0)+pt);st_num(rec,L"tokens",rec.GetNamedNumber(L"tokens",0)+ct);
+            st_num(entry,L"promptTokens",pt);st_num(entry,L"tokens",ct);st_num(rec,L"promptTokens",rec.GetNamedNumber(L"promptTokens",0)+pt);st_num(rec,L"tokens",rec.GetNamedNumber(L"tokens",0)+ct);st_num(rec,L"peakContextTokens",std::max(rec.GetNamedNumber(L"peakContextTokens",0),pt+ct));
             int used=static_cast<int>(result.GetNamedNumber(L"studio_budget",budget));st_num(entry,L"budget",used);st_num(rec,L"budget",used);
             if(finish=="length"){
                 int next=std::min(maxBudget,std::max(budget*2,used*2));
@@ -252,13 +269,13 @@ std::string st_mcp_agent(JsonObject const& n,std::string const& task,std::string
             }
             lengthRetries=0;
             if(mode=="native"){
-                auto calls=message.GetNamedArray(L"tool_calls",JsonArray());
+                auto calls=message.HasKey(L"tool_calls")&&message.GetNamedValue(L"tool_calls").ValueType()==JsonValueType::Array?message.GetNamedArray(L"tool_calls"):JsonArray();
                 if(!calls.Size()){
                     if(!executed&&fallback()){st_set(entry,L"observation","No native tool call; trying "+mode);first=true;save();continue;}
                     st_require(executed>0&&!st_agent_trim(raw).empty(),"No native tool call before repository inspection");final=true;
                 }else{
                     st_require(calls.Size()==1&&finish=="tool_calls","Expected one complete native tool call");auto call=calls.GetObjectAt(0);auto fn=call.GetNamedObject(L"function");
-                    st_require(!st_str(call,L"id").empty(),"Missing native tool call id");name=st_str(fn,L"name");args=JsonObject::Parse(fn.GetNamedString(L"arguments"));
+                    st_require(!st_str(call,L"id").empty(),"Missing native tool call id");name=st_str(fn,L"name");args=JsonObject::Parse(fn.GetNamedString(L"arguments"));message=st_message("assistant",raw);message.Insert(L"tool_calls",calls);
                 }
             }else{
                 auto clean=st_agent_trim(raw);
@@ -298,19 +315,20 @@ std::string st_mcp_agent(JsonObject const& n,std::string const& task,std::string
                 }
             }
             writeStarted=name=="push_files"||name=="create_branch";
-            auto actual=mcp.tool(name,args);writeStarted=false;++executed;
+            auto actual=mcp.tool(name,args);++executed;
             observation=st_mcp_observation(actual,token,ctx,name=="push_files");
-            const bool error=actual.GetNamedBoolean(L"isError",false);
-            if(!error&&name=="get_file_contents"&&st_gh_source(st_str(args,L"path"))&&!JsonObject::Parse(winrt::to_hstring(observation)).GetNamedBoolean(L"isError",false)){
+            const bool error=actual.GetNamedBoolean(L"isError",false);if(error||name!="push_files")writeStarted=false;
+            if(!error&&name=="get_file_contents"&&st_mcp_string(args,L"sha").empty()&&st_gh_source(st_str(args,L"path"))&&!JsonObject::Parse(winrt::to_hstring(observation)).GetNamedBoolean(L"isError",false)){
                 auto branch=st_str(args,L"ref",L"main");if(branch.rfind("refs/heads/",0)==0)branch.erase(0,11);
                 reads.insert(branch+":"+st_str(args,L"path"));
             }
             if(!error&&name=="create_branch")branches.insert(st_str(args,L"branch"));
             if(!error&&name=="push_files"){
                 // Only count an explicit commit reference returned by GitHub.
-                auto value=winrt::to_string(actual.Stringify());
-                st_require(std::regex_search(value,std::regex(R"([a-fA-F0-9]{40})")),"Write response lacks a commit SHA; verify repository");
-                JsonObject commit;st_set(commit,L"branch",st_str(args,L"branch"));st_set(commit,L"message",st_str(args,L"message"));st_set(commit,L"result",st_mcp_redact(value,token));JsonArray files;
+                auto sha=st_mcp_commit_sha(actual,st_str(args,L"branch"));
+                st_require(!sha.empty(),"Write response lacks a confirmed commit reference; verify repository");
+                writeStarted=false;
+                JsonObject commit;st_set(commit,L"sha",sha);st_set(commit,L"branch",st_str(args,L"branch"));st_set(commit,L"message",st_str(args,L"message"));st_set(commit,L"result",observation);JsonArray files;
                 for(auto const& item:args.GetNamedArray(L"files")){auto f=item.GetObject();auto path=st_str(f,L"path");changed[st_mcp_lower(path)]=st_str(f,L"content").size();reads.insert(st_str(args,L"branch")+":"+path);files.Append(JsonValue::CreateStringValue(winrt::to_hstring(path)));}
                 commit.Insert(L"files",files);commits.Append(commit);
             }

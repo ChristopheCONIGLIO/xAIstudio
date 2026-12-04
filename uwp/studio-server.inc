@@ -507,15 +507,36 @@ JsonObject st_text_payload(std::string const& model,std::string_view prompt,doub
     p.Insert(L"messages",messages);
     return p;
 }
-void st_apply_reasoning_budget(JsonObject const& payload,JsonObject const& settings,std::string const& model){
-    auto budget=settings.GetNamedNumber(L"reasoningBudget",-1);
+struct StudioThinking {std::string answer,reason;};
+StudioThinking st_split_thinking(std::string answer,std::string reason={}){
+    auto start=answer.find_first_not_of(" \t\r\n");
+    if(start==std::string::npos)return {std::move(answer),std::move(reason)};
+    auto view=answer.substr(start);
+    if(view.size()<7&&std::string("<think>").rfind(view,0)==0)return {"",std::move(reason)};
+    if(view.rfind("<think>",0)==0){
+        auto end=view.find("</think>",7);
+        auto thought=view.substr(7,end==std::string::npos?std::string::npos:end-7);
+        if(reason.empty())reason=std::move(thought);
+        answer=end==std::string::npos?"":view.substr(end+8);
+        auto pos=answer.find_first_not_of(" \t\r\n");answer=pos==std::string::npos?"":answer.substr(pos);
+    }
+    return {std::move(answer),std::move(reason)};
+}
+std::string st_optional_text(JsonObject const& obj,const wchar_t* key){
+    return obj&&obj.HasKey(key)&&obj.GetNamedValue(key).ValueType()==JsonValueType::String?st_str(obj,key):std::string{};
+}
+void st_apply_reasoning_budget(JsonObject const& payload,JsonObject const& settings,std::string const& model,double fallback=-1){
+    auto budget=settings.GetNamedNumber(L"reasoningBudget",fallback);
     st_require(std::isfinite(budget)&&budget>=-1&&budget<=32768&&std::floor(budget)==budget,"Invalid reasoning budget");
     if(budget<0)return;
     auto descriptor=st_model(model);
     if(!descriptor)return;
     auto caps=descriptor.GetNamedObject(L"capabilities",JsonObject());
     if(budget==0&&caps.GetNamedBoolean(L"reasoning_control",false)){st_set(payload,L"reasoning_effort","none");return;}
-    if(!caps.GetNamedBoolean(L"reasoning_budget",false))return;
+    if(!caps.GetNamedBoolean(L"reasoning_budget",false)){
+        if(budget>0&&caps.GetNamedBoolean(L"reasoning_control",false))st_set(payload,L"reasoning_effort","low");
+        return;
+    }
     if(!caps.GetNamedBoolean(L"reasoning",false)){
         if(!caps.GetNamedBoolean(L"reasoning_control",false))return;
         st_set(payload,L"reasoning_effort","low");
@@ -569,6 +590,11 @@ JsonObject st_chat(JsonObject const& payload, bool progress) {
         }
         if (http_code(status)==200) {
             auto result=JsonObject::Parse(winrt::to_hstring(json));
+            auto message=result.GetNamedArray(L"choices").GetObjectAt(0).GetNamedObject(L"message");
+            if(message.HasKey(L"content")&&message.GetNamedValue(L"content").ValueType()==JsonValueType::String){
+                auto split=st_split_thinking(st_str(message,L"content"),st_optional_text(message,L"reasoning_content"));
+                st_set(message,L"content",split.answer);if(!split.reason.empty())st_set(message,L"reasoning_content",split.reason);
+            }
             if (payload.HasKey(L"max_tokens"))
                 st_num(result,L"studio_budget",payload.GetNamedNumber(L"max_tokens"));
             return result;
@@ -589,7 +615,7 @@ JsonObject st_chat(JsonObject const& payload, bool progress) {
     throw std::runtime_error("Text inference failed");
 }
 std::string st_chat_answer(JsonObject const& result) {
-    return st_str(result.GetNamedArray(L"choices").GetObjectAt(0).GetNamedObject(L"message"),L"content");
+    return st_optional_text(result.GetNamedArray(L"choices").GetObjectAt(0).GetNamedObject(L"message"),L"content");
 }
 std::string st_image(std::string_view prompt,double steps,double seed,
                      std::string const& model=::xllama::diffusion::kDiffusionModel) {
@@ -945,7 +971,7 @@ void st_run_workflow(JsonObject const& request) {
                             if(attempt)st_phase("text",model);
                             auto retry=singleHtml?"\nPrevious output failed. For HTML return only one complete HTML code block; make it shorter.":"\nPrevious output failed. Return complete valid output in the requested format.";
                             auto payload=st_text_payload(model,instruction+(attempt?retry:""),temp);
-                            st_apply_reasoning_budget(payload,n,model);
+                            st_apply_reasoning_budget(payload,n,model,0);
                             st_set(rec,L"requestPrompt",st_str(payload.GetNamedArray(L"messages").GetObjectAt(0),L"content"));
                             result=st_chat(payload,true);
                             const auto raw=st_chat_answer(result);
@@ -1119,18 +1145,19 @@ void st_run_session(JsonObject const& request,std::string const& type) {
         auto system=st_str(request,L"system");
         st_require(system.size()<=80000,"System prompt too large");
         if (!system.empty()) context.Append(st_message("system",system));
-        for (const auto& m:messages) context.Append(m);
+        for (const auto& item:messages){auto m=item.GetObject();auto content=st_optional_text(m,L"content");if(!content.empty())context.Append(st_message(st_str(m,L"role"),content));}
         p.Insert(L"messages",context);
         st_phase("text",model);
         auto result=st_chat(p,true);
         auto answer=st_chat_answer(result);
-        if (!answer.empty()) messages.Append(st_message("assistant",answer));
+        auto reason=st_optional_text(result.GetNamedArray(L"choices").GetObjectAt(0).GetNamedObject(L"message"),L"reasoning_content");
+        if(!answer.empty()||!reason.empty()){auto message=st_message("assistant",answer);if(!reason.empty())st_set(message,L"reasoning",reason);messages.Append(message);}
         st_num(session,L"updated",st_epoch_ms());
         st_session_checkpoint(root);
         {
             std::lock_guard<std::mutex> lock(g_studio_mutex);
             g_studio_answer=answer;
-            g_studio_reasoning=st_str(result.GetNamedArray(L"choices").GetObjectAt(0).GetNamedObject(L"message"),L"reasoning_content");
+            g_studio_reasoning=reason;
             if (result.HasKey(L"usage")) g_studio_job.Insert(L"usage",result.GetNamedValue(L"usage"));
             if (result.HasKey(L"studio_budget")) g_studio_job.Insert(L"budget",result.GetNamedValue(L"studio_budget"));
             st_set(g_studio_job,L"finish",st_str(result.GetNamedArray(L"choices").GetObjectAt(0),L"finish_reason"));
@@ -1773,8 +1800,9 @@ JsonObject st_status_locked() {
     st_num(out,L"sessionRevision",static_cast<double>(g_studio_session_rev));
     if (g_studio_job) {
         auto job=JsonObject::Parse(g_studio_job.Stringify());
-        st_set(job,L"answer",::xllama::wstring_to_utf8(::xllama::utf8_to_wstring(g_studio_answer)));
-        st_set(job,L"reasoning",::xllama::wstring_to_utf8(::xllama::utf8_to_wstring(g_studio_reasoning)));
+        auto split=st_split_thinking(g_studio_answer,g_studio_reasoning);
+        st_set(job,L"answer",::xllama::wstring_to_utf8(::xllama::utf8_to_wstring(split.answer)));
+        st_set(job,L"reasoning",::xllama::wstring_to_utf8(::xllama::utf8_to_wstring(split.reason)));
         out.Insert(L"job",job);
     } else out.Insert(L"job",JsonValue::CreateNullValue());
     return out;

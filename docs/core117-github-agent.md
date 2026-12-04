@@ -1,71 +1,27 @@
-# Core117 — GitHub Agent protocol v1
+# Core117 — GitHub MCP Agent
 
-## Why
+## Architecture
 
-This is a minimal local, conversational file agent. The model decides what file action to take; Core117 owns GitHub access, validation, staging and committing. No model-specific tool-calling schema or Python runtime is needed.
+Core117 owns inference, GitHub authentication, tool discovery, validation and workflow persistence on the Xbox. The embedded browser only configures and observes jobs. The GitHub MCP server is the official remote endpoint at https://api.githubcopilot.com/mcp/ (see https://github.com/github/github-mcp-server). The PAT stays in the console process and is never included in the model prompt. The former READ/WRITE/DONE protocol is legacy code, not the current GitHub Agent.
 
-Prior art:
-- [Aider edit formats](https://aider.chat/docs/more/edit-formats.html) and [historical editing benchmarks](https://aider.chat/docs/benchmarks.html): whole-file Markdown fences, rather than JSON-escaping source files. This is inspiration, not a guarantee of results on small local models.
-- [Hugging Face smolagents MultiStepAgent](https://huggingface.co/docs/smolagents/reference/agents): repeated action/observation loop with a step limit.
-- [GitHub Git data REST API](https://docs.github.com/en/rest/git): existing Core117 tree/blob/commit/ref operations. The agent reuses the established write pipeline, not a new Git client.
+## Protocol
 
-## Workflow blocks
+Initialize the MCP session, discover the tools with tools/list, and expose six selected tools: get_file_contents, search_code, list_branches, create_branch, push_files, get_commit. Tool schemas are compacted for the local model; real tool calls are dispatched through tools/call. Auto tries native tool calling first, then JSON system and JSON user modes only before a tool has been executed. Explicit modes are also available. Raw reasoning is separated from the final response; where supported the default workflow reasoning budget is zero.
 
-- **Conversation:** regular free-text response; existing structured-format nodes and old read/write connectors remain supported for compatibility. New nodes default to free text.
-- **GitHub Agent:** model, prompt, temperature, optional reasoning budget, connected repository. No output-format field. The connector targets main, as before. The node inspector explains these commands.
+The model receives the repository, task, compact schemas, and real observations. It may inspect the directory, read AGENTS.md, read files, and publish via push_files. The model must read existing files before replacement. New files are checked against the repository. Scope is restricted to the configured repository; writes only target main or a branch created during the run. Sensitive paths and incomplete HTML/JSON are rejected. There is no force-push or implicit deletion tool. A write with uncertain status stops the run and must be checked before retrying.
 
-## Wire protocol
+Initial generation budget is min(4096, max(256, context/3)); up to two retries double the budget, bounded by the configured context and 16384 tokens. A length stop never dispatches a tool. An explicit commit reference is required for a successful coding run; read-only tasks are not currently treated as success. Successful writes are immediately published by MCP, not staged until a final DONE; a later failure cannot undo an earlier commit. Limits: 20 model responses, 8 changed files, 80000 bytes per file, 160000 bytes total, 512 KiB trace. The official MCP push_files API does not expose a branch-head compare-and-swap lease, so concurrent external edits must be avoided.
 
-Exactly one command per model response; stop after each command and wait for its tool observation. Leading/trailing whitespace is accepted. DONE is a standalone final command, never appended to READ, WRITE or DELETE. Combined responses are rejected without executing an operation; the retry names the command to resend without DONE. Paths are relative to the repository, case-sensitive, and must pass Core117 source-path rules. Commands are uppercase.
+## Model configuration and diagnostics
 
-| Command | Observation / effect |
-| --- | --- |
-| READ path | Retrieve the full text of an eligible file, including staged versions. |
-| WRITE path | On the following line provide one complete Markdown fenced code block. Create a file, or replace a file already read. The change is staged. |
-| DELETE path | Stage deletion of an existing file previously read; may cancel a newly staged file. |
-| DONE | Publish all staged operations as one commit, or report no changes. |
+Installed imported GGUF models have an editable context setting in Model Library. Changing it does not download the model again and unloads the old resident session if needed. The configured value is subject to the engine's memory admission and trained-context cap. Chat and workflow reasoning controls expose Auto, Off and Limited (256 tokens); exact limits depend on model support. Conversation reasoning appears in a separate folded Thinking panel, including persisted sessions.
 
-Example:
+Runs retain per-step input, model output, tool result, budget and finish reason. Input/output counters are cumulative; maximum observed context is a separate metric. The developer benchmark never sends real GitHub requests.
 
-~~~~text
-WRITE index.html
-```html
-<!doctype html>
-<html><head><title>Demo</title></head><body>Hello</body></html>
-```
-~~~~
+## Developer Lab v7
 
-The fence may be backticks or tildes; it must close using the same marker and length. No prose after it. Errors such as invalid paths, malformed fences, missing READ or invalid file structure are returned as tool observations. The model may retry. A complete valid command is accepted even if the API reports a length stop; invalid or unclosed output never becomes a staged write.
+A 512 MB host-memory safety margin is applied to estimates. CPU and GPU contexts are searched with estimates first and real generation at 95% occupancy. GPU speed requires observed decode dispatches. A failed high trial steps down and refines the boundary. After a hard interruption one reduced-context retry is permitted; a second interruption skips the model. Code, recall, MCP and MCP + AGENTS.md are evaluated separately at the validated context; the already validated 95% recall response is reused instead of repeating a long prefill. AGENTS.md tests require 8192 tokens. The six MCP tools are simulated in native/system/user modes where supported. CPU score is validated context times CPU tokens/s. CPU/GPU speed is compared at a shared verified context when available. Model size, RAM and estimated components are reported. The existing cleanup policy removes matching local benchmark GGUF files, including preinstalled matches, while retaining catalogue records and results.
 
-## Agent loop
+## Verification
 
-1. Read the branch head and recursive source tree. Filter unsupported, hidden, secret-like, binary and symlink paths using the existing source policy. Send the task, command instructions and a context-bounded file list.
-2. Run the LLM with the task, staged change summary, previous assistant/user exchanges and latest observation. The existing API prompt-fit logic may discard oldest messages; the persistent system instructions/task and latest observation remain.
-3. Parse a command, execute READ or stage WRITE/DELETE. Return a textual observation or a recoverable error.
-4. Repeat, at most 20 model responses. No publish on step-limit, stop or inference failure.
-5. On DONE, reuse the existing bundle validator and GitHub write pipeline, with the original snapshot SHA and read-path list. A changed branch head aborts publication rather than forcing it.
-
-Limits: 8 staged operations, 80000 bytes per file, 160000 bytes of staged file content, 512 KiB trace per node, existing 24 MiB workspace quota. An oversized file or context may require a larger model context. Full-file replacement consumes more tokens than diffs; this is intentional for the first implementation. No game-quality or runtime test is imposed, but existing file structural checks (HTML/JSON) remain.
-
-## Diagnostics
-
-Runs and the node inspector retain the model response and tool observation for each step, the input, finish reason, and reported input/output tokens and budget when available. The initial prompt contains the protocol, task and source list. Context can be reduced by the API to fit the loaded model.
-
-A floating overlay above the active workflow block shows an animated triangle, emitted-token rate when available, context occupancy, and agent turn. The prompt token count is measured by the same tokenizer and prompt-fit path used by inference; generated occupancy adds the emitted-token callback count, which may omit non-text tokens. It is not a GPU-memory gauge. The overlay never changes block geometry and is removed when execution ends.
-
-## Acceptance checks
-
-- Trigger -> Conversation: plain text, no format requirement.
-- Trigger -> GitHub Agent: create a compact index.html in a test repository; DONE commits once.
-- Read existing index.html; replace it; DONE publishes one commit.
-- Missing fence / bad path / WRITE without READ: return error, no intermediate commit, allow correction.
-- DELETE before READ: rejected. Stop, changed branch or step limit: no publish.
-- Verify Runs conversation, live overlay, old workflows, and a small-context failure on Series X/S.
-
-The protocol is Core117-specific; it is not the native Aider protocol or OpenAI function calling. Validate UWP build and console execution before claiming compatibility.
-
-## Remote V57–V60 parity (Xbox)
-Command keywords are case-insensitive; optional path labels and matching quotes are normalized. A trailing DONE is ignored after a valid file command and never publishes. READ discards extra model text, returns only the real file or error, and records the raw output in the trace while replaying only the canonical READ into model history. Each observation guides the next action; commands are alternatives, not a checklist. Copy steps exports all raw exchanges and metrics from Runs and node details. The existing native bundle validator and commit safeguards remain.
-
-## Developer Lab overnight campaign
-The 20-model filled-context campaign and memory checks are unchanged. Each model is removed from the local model store after its trials, including previously installed matching models. Only the exact benchmark file, its staging files and its completion marker are removed; external or bundled model files are retained. The model catalogue and benchmark results remain. Cleanup errors are recorded and the campaign proceeds. Free enough storage for the first download before starting.
+Remote V63 succeeded on Qwen3.5-4B-IQ4_NL (32K configured) in native MCP mode with a real GitHub commit. This port requires a UWP build and console tests before equivalent native runtime behavior can be claimed. Smoke-test native and fallback MCP, truncation retries, failed/uncertain writes, context setting, persistent reasoning, workflow edits during saves, and a short Developer Lab campaign on Series X/S.

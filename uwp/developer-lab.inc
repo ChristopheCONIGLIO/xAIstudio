@@ -56,13 +56,13 @@ LabPlan lab_plan(JsonObject const& state) {
     auto version=state.GetNamedNumber(L"version",0);
     if(version==1) return {kLabLegacyModels,kLabLegacyCount};
     if(version==2) return {kLabDiscoveryModels,kLabDiscoveryCount};
-    st_require(version==3||version==4||version==5||version==6,"Unsupported Developer Lab journal version");
+    st_require(version==3||version==4||version==5||version==6||version==7,"Unsupported Developer Lab journal version");
     return {kLabModels,kLabCount};
 }
 
 JsonObject lab_new() {
     JsonObject state;
-    st_num(state,L"version",6);
+    st_num(state,L"version",7);
     st_set(state,L"suite","Discovery and Series S reference");
     st_set(state,L"campaign",st_id());
     st_set(state,L"status","ready");
@@ -230,7 +230,7 @@ std::string lab_model_path(JsonObject const& state,JsonObject const& row,LabMode
     return path.string();
 }
 // Local fixtures: proposed MCP calls are validated, never dispatched.
-constexpr const char* kLabMcpSchema=R"LAB({"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"list_branches","description":"List repository branches","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"}},"required":["owner","repo"]}},{"name":"get_file_contents","description":"Read file or list directory","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"path":{"type":"string"},"ref":{"type":"string"}},"required":["owner","repo"]}},{"name":"search_code","description":"Search code by query","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}},{"name":"create_branch","description":"Create branch","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"from_branch":{"type":"string"}},"required":["owner","repo","branch"]}},{"name":"push_files","description":"Commit complete files to a branch","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"message":{"type":"string"},"files":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}},"required":["owner","repo","branch","message","files"]}},{"name":"get_commit","description":"Read commit","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"sha":{"type":"string"}},"required":["owner","repo","sha"]}},{"name":"delete_file","description":"Delete repository file","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"path":{"type":"string"},"message":{"type":"string"}},"required":["owner","repo","branch","path","message"]}},{"name":"list_commits","description":"List commits","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"sha":{"type":"string"}},"required":["owner","repo"]}},{"name":"search_repositories","description":"Search repositories","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}]}})LAB";
+constexpr const char* kLabMcpSchema=R"LAB({"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"list_branches","description":"List repository branches","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"}},"required":["owner","repo"]}},{"name":"get_file_contents","description":"Read file or list directory","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"path":{"type":"string"},"ref":{"type":"string"}},"required":["owner","repo"]}},{"name":"search_code","description":"Search code by query","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}},{"name":"create_branch","description":"Create branch","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"from_branch":{"type":"string"}},"required":["owner","repo","branch"]}},{"name":"push_files","description":"Commit complete files to a branch","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"message":{"type":"string"},"files":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}},"required":["owner","repo","branch","message","files"]}},{"name":"get_commit","description":"Read commit","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"sha":{"type":"string"}},"required":["owner","repo","sha"]}}]}})LAB";
 std::vector<::xllama::ToolSpec> lab_mcp_tools(){
     auto data=JsonObject::Parse(winrt::to_hstring(kLabMcpSchema));
     std::vector<::xllama::ToolSpec> tools;
@@ -327,7 +327,7 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
     st_num(trial,L"requestedContext",requested);
     st_num(trial,L"requestedGpuLayers",gpu);
     st_set(trial,L"status","running");
-    st_set(trial,L"protocol","filled-context-v3");
+    st_set(trial,L"protocol","filled-context-v4");
     st_set(trial,L"kind",estimateOnly?"estimate":quality?"quality":"stress");
     st_set(trial,L"started",st_now());
     row.GetNamedArray(L"attempts").Append(trial);
@@ -395,10 +395,18 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         st_set(trial,L"stage","prepare");
         lab_phase(state,"prepare",st_str(row,L"file"));
         st_require(actual>=kLabMinContext,"Model context below minimum");
+        const std::string first="cobalt-729", middle="amber-416";
+        std::string answer;
+        JsonObject recallSource{nullptr};
+        if(quality)for(auto const& item:row.GetNamedArray(L"attempts")){
+            auto prior=item.GetObject();auto status=st_str(prior,L"status");
+            if(prior.GetNamedBoolean(L"contextStressPass",false)&&(status=="passed"||status=="capped")&&
+                prior.GetNamedNumber(L"actualContext",0)==actual&&prior.GetNamedNumber(L"requestedGpuLayers",0)==gpu&&prior.HasKey(L"recallAnswer")){recallSource=prior;break;}
+        }
+        if(!recallSource){
         const int target=static_cast<int>((static_cast<int64_t>(actual)*95+99)/100);
         const int minimum=target;
         const int ceiling=std::min(actual-8,target+std::max(4,actual/200));
-        const std::string first="cobalt-729", middle="amber-416";
         std::string filler;
         std::vector<size_t> ends{0};
         auto render=[&](size_t lines,int extra=0){
@@ -480,7 +488,7 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         if (result.d3d12_prefill) st_num(trial,L"gpuPrefillDispatches",result.d3d12_prefill->dispatches);
         if (result.d3d12_decode) st_num(trial,L"gpuDecodeDispatches",result.d3d12_decode->dispatches);
         st_bool(trial,L"tokenLimit",result.hit_token_limit(gp.n_predict));
-        auto answer=fmt.postprocess_output(result.output_text);
+        answer=st_split_thinking(fmt.postprocess_output(result.output_text)).answer;
         st_require(!g_studio_stop.load(),"Stopped");
         st_require(result.success && result.n_eval>0 && actual>0,
             result.error_msg.empty()?"Generation failed":result.error_msg.c_str());
@@ -490,8 +498,13 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
                    "GPU decode dispatches not observed");
         success=true;
         st_bool(trial,L"contextStressPass",true);
+        st_set(trial,L"recallAnswer",answer.substr(0,2048));st_bool(trial,L"recallPass",answer.find(first)!=std::string::npos&&answer.find(middle)!=std::string::npos);
         st_set(trial,L"stage","complete");
         st_set(trial,L"status",actual<requested?"capped":"passed");
+        }else{
+            answer=st_str(recallSource,L"recallAnswer");success=true;
+            st_bool(trial,L"recallReused",true);
+        }
         if(quality){
             st_set(trial,L"status","running");
             st_set(trial,L"stage","quality");
@@ -511,12 +524,12 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
                 q.stop_sequences=fmt.stop_sequences;q.stall_timeout_s=180;
                 auto out=session->generate(q);
                 st_require(out.success&&out.n_eval>0,"Quality generation failed");
-                return fmt.postprocess_output(out.output_text);
+                return st_split_thinking(fmt.postprocess_output(out.output_text)).answer;
             };
             lab_phase(state,"quality-recall",st_str(row,L"file"));
             record(L"recallPass",[&]{
                 st_set(trial,L"recallAnswer",answer.substr(0,2048));
-                return answer.find(first)!=std::string::npos&&answer.find(middle)!=std::string::npos;
+                return recallSource?recallSource.GetNamedBoolean(L"recallPass",false):answer.find(first)!=std::string::npos&&answer.find(middle)!=std::string::npos;
             });
             lab_phase(state,"quality-code",st_str(row,L"file"));
             record(L"codeShapePass",[&]{
@@ -585,6 +598,7 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
             record(L"mcpPass",[&]{return testMcp(false);});
             if(actual>=kLabAgentsMinContext&&!g_studio_stop.load())
                 record(L"mcpAgentsPass",[&]{return testMcp(true);});
+            st_bool(trial,L"qualityValidated",!g_studio_stop.load());
             st_set(trial,L"stage","complete");
             st_set(trial,L"status",g_studio_stop.load()?"stopped":actual<requested?"capped":"passed");
         }
@@ -597,7 +611,7 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
     }
     if (!success||st_str(trial,L"status")=="running") st_set(trial,L"status",g_studio_stop.load()?"stopped":"failed");
     st_set(trial,L"ended",st_now());
-    if(success){
+    if(success&&!quality){
         auto key=gpu?L"maxGpuContext":L"maxStressContext";
         auto maxCtx=std::max(row.GetNamedNumber(key,0),trial.GetNamedNumber(L"actualContext",0));
         st_num(row,key,maxCtx);
@@ -607,44 +621,53 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
     return success && trial.GetNamedNumber(L"actualContext",0)>=requested;
 }
 int lab_sweep(JsonObject const& state,JsonObject const& row,std::string const& path,int gpu){
+    auto key=gpu?L"maxGpuContext":L"maxStressContext";
+    auto done=gpu?L"gpuSweepDone":L"cpuSweepDone";
+    auto capKey=gpu?L"gpuRecoveryCap":L"cpuRecoveryCap";
+    const int cap=std::max(kLabMinContext,std::min(kLabMaxContext,static_cast<int>(row.GetNamedNumber(capKey,kLabMaxContext))));
+    auto best=[&](){return static_cast<int>(row.GetNamedNumber(key,0));};
+    auto finish=[&](){if(!g_studio_stop.load())st_bool(row,done,true);lab_save(state);return best();};
+    if(row.GetNamedBoolean(done,false))return best();
+    if(gpu&&best()==0&&!g_studio_stop.load()){
+        lab_trial(state,row,path,kLabMinContext,gpu);
+        auto attempts=row.GetNamedArray(L"attempts");
+        if(st_str(attempts.GetObjectAt(attempts.Size()-1),L"error")=="GPU decode dispatches not observed")return finish();
+    }
     int lo=0,hi=kLabMinContext;
     while(!g_studio_stop.load()){
         if(!lab_trial(state,row,path,hi,gpu,true))break;
         lo=hi;
-        if(hi==kLabMaxContext)break;
-        hi=std::min(kLabMaxContext,hi*2);
+        if(hi==cap)break;
+        hi=std::min(cap,hi*2);
     }
-    if(g_studio_stop.load())return 0;
-    if(!lo){lab_trial(state,row,path,kLabMinContext,gpu);return static_cast<int>(row.GetNamedNumber(gpu?L"maxGpuContext":L"maxStressContext",0));}
+    if(g_studio_stop.load())return best();
+    if(!lo)return finish();
     while(hi-lo>1024&&!g_studio_stop.load()){
         int mid=lo+(hi-lo)/2;
         if(lab_trial(state,row,path,mid,gpu,true))lo=mid;else hi=mid;
     }
-    auto best=[&](){return static_cast<int>(row.GetNamedNumber(gpu?L"maxGpuContext":L"maxStressContext",0));};
-    int candidate=lo,failed=hi==lo?kLabMaxContext+1:hi;
-    while(candidate>=kLabMinContext&&!g_studio_stop.load()){
+    int candidate=lo,failed=hi==lo?cap+1:hi;
+    while(candidate>=kLabMinContext&&candidate>best()&&!g_studio_stop.load()){
         bool full=lab_trial(state,row,path,candidate,gpu);
-        if(full||best()>0){
-            if(!full)failed=best()+1;
-            break;
-        }
+        auto attempts=row.GetNamedArray(L"attempts");auto latest=attempts.GetObjectAt(attempts.Size()-1);
+        if(full)break;
+        if(st_str(latest,L"status")=="capped"){failed=best()+1;break;}
+        if(gpu&&st_str(latest,L"error")=="GPU decode dispatches not observed")return finish();
         failed=candidate;
-        if(candidate==kLabMinContext)return 0;
+        if(best()>0||candidate==kLabMinContext)break;
         candidate=std::max(kLabMinContext,candidate/2);
     }
     while(best()>=kLabMinContext&&failed-best()>1024&&!g_studio_stop.load()){
-        int mid=best()+(failed-best())/2;
-        if(mid>kLabMaxContext)mid=kLabMaxContext;
-        if(mid<=best())break;
+        int mid=std::min(cap,best()+(failed-best())/2);if(mid<=best())break;
         if(!lab_trial(state,row,path,mid,gpu)){
-            auto attempts=row.GetNamedArray(L"attempts");
-            if(st_str(attempts.GetObjectAt(attempts.Size()-1),L"status")=="capped")break;
+            auto attempts=row.GetNamedArray(L"attempts");auto latest=attempts.GetObjectAt(attempts.Size()-1);
+            if(st_str(latest,L"status")=="capped")break;
+            if(gpu&&st_str(latest,L"error")=="GPU decode dispatches not observed")break;
             failed=mid;
         }
     }
     if(best()>=kLabMaxContext)st_bool(row,gpu?L"gpuSearchCeilingReached":L"cpuSearchCeilingReached",true);
-    lab_save(state);
-    return best();
+    return finish();
 }
 void lab_run(JsonObject const& state) {
     auto rows=state.GetNamedArray(L"models");
@@ -655,20 +678,39 @@ void lab_run(JsonObject const& state) {
     if (active>=0) {
         st_require(active==next&&active<static_cast<int>(plan.count),"Invalid interrupted checkpoint");
         auto row=rows.GetObjectAt(static_cast<uint32_t>(active));
+        int interrupted=0;bool gpu=false;
         for (const auto& item:row.GetNamedArray(L"attempts")) {
             auto attempt=item.GetObject();
             if (st_str(attempt,L"status")=="running") {
+                interrupted=static_cast<int>(attempt.GetNamedNumber(L"requestedContext",0));
+                gpu=attempt.GetNamedNumber(L"requestedGpuLayers",0)>0;
                 st_set(attempt,L"status","interrupted");
                 st_set(attempt,L"error","Previous process ended before this trial completed");
             }
         }
-        st_set(row,L"status","interrupted");
-        st_set(row,L"error","Previous process interrupted; model skipped to avoid a crash loop");
         lab_phase(state,"recover",st_str(row,L"file"));
-        lab_cleanup(state);
-        st_num(state,L"activeIndex",-1);
-        st_num(state,L"nextIndex",++next);
-        lab_save(state);
+        if(interrupted>kLabMinContext&&row.GetNamedNumber(L"recoveryCount",0)<1){
+            auto cap=std::max(kLabMinContext,interrupted/2);
+            st_num(row,L"recoveryCount",1);st_num(row,gpu?L"gpuRecoveryCap":L"cpuRecoveryCap",cap);
+            st_bool(row,gpu?L"gpuSweepDone":L"cpuSweepDone",false);
+            int safe=0;
+            for(auto const& item:row.GetNamedArray(L"attempts")){
+                auto t=item.GetObject();int actual=static_cast<int>(t.GetNamedNumber(L"actualContext",0));
+                if((t.GetNamedNumber(L"requestedGpuLayers",0)>0)==gpu&&actual<=cap&&t.GetNamedBoolean(L"contextStressPass",false)&&
+                    (st_str(t,L"status")=="passed"||st_str(t,L"status")=="capped"))safe=std::max(safe,actual);
+            }
+            st_num(row,gpu?L"maxGpuContext":L"maxStressContext",safe);if(!gpu)st_num(row,L"maxContext",safe);
+            st_set(row,L"error","Recovering once with a reduced context ceiling: "+std::to_string(cap));
+            st_set(row,L"status","pending");
+            st_num(state,L"activeIndex",-1);lab_save(state);
+        }else{
+            st_set(row,L"status","interrupted");
+            st_set(row,L"error","Interrupted; skipped to avoid a crash loop");
+            lab_cleanup(state);
+            st_num(state,L"activeIndex",-1);
+            st_num(state,L"nextIndex",++next);
+            lab_save(state);
+        }
     }
     for (int i=next;i<static_cast<int>(plan.count)&&!g_studio_stop.load();++i) {
         auto row=rows.GetObjectAt(static_cast<uint32_t>(i));
@@ -681,8 +723,9 @@ void lab_run(JsonObject const& state) {
             auto path=lab_model_path(state,row,model);
             auto maxCtx=lab_sweep(state,row,path,0);
             auto gpuCtx=g_studio_stop.load()?0:lab_sweep(state,row,path,99);
-            if(maxCtx>=kLabMinContext&&!g_studio_stop.load())lab_trial(state,row,path,maxCtx,0,false,true);
-            if(gpuCtx>=kLabMinContext&&!g_studio_stop.load())lab_trial(state,row,path,gpuCtx,99,false,true);
+            auto qualityDone=[&](int ctx,int gpu){for(auto const& item:row.GetNamedArray(L"attempts")){auto t=item.GetObject();if(t.GetNamedBoolean(L"qualityValidated",false)&&t.GetNamedNumber(L"actualContext",0)==ctx&&t.GetNamedNumber(L"requestedGpuLayers",0)==gpu)return true;}return false;};
+            if(maxCtx>=kLabMinContext&&!g_studio_stop.load()&&!qualityDone(maxCtx,0))lab_trial(state,row,path,maxCtx,0,false,true);
+            if(gpuCtx>=kLabMinContext&&!g_studio_stop.load()&&!qualityDone(gpuCtx,99))lab_trial(state,row,path,gpuCtx,99,false,true);
             if(maxCtx>0&&gpuCtx>0&&maxCtx!=gpuCtx&&!g_studio_stop.load()){
                 int common=std::min(maxCtx,gpuCtx);
                 lab_trial(state,row,path,common,maxCtx>gpuCtx?0:99);
