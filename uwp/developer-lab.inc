@@ -232,20 +232,12 @@ std::string lab_model_path(JsonObject const& state,JsonObject const& row,LabMode
 // Local fixtures: proposed MCP calls are validated, never dispatched.
 bool lab_mcp(JsonObject const& trial, bool agents,
              std::function<std::string(std::string const&,int)> const& ask) {
-    const std::string catalog=R"LAB(Available GitHub tools (required arguments unless marked optional):
-list_branches(owner,repo)
-get_file_contents(owner,repo,path,ref optional)
-search_code(query)
-create_branch(owner,repo,branch,from_branch optional)
-push_files(owner,repo,branch,message,files:[{path,content}])
-get_commit(owner,repo,sha)
-delete_file(owner,repo,branch,path,message)
-search_repositories(query)
-list_commits(owner,repo,sha optional)
-Return exactly one JSON object {"name":"tool_name","arguments":{...}}. Do not execute anything.
+    const std::string catalog=R"LAB(Simulated GitHub MCP tools/list response (selected tools, compact schemas):
+{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"list_branches","description":"List repository branches","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"}},"required":["owner","repo"]}},{"name":"get_file_contents","description":"Read file or list directory","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"path":{"type":"string"},"ref":{"type":"string"}},"required":["owner","repo"]}},{"name":"search_code","description":"Search code by query","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}},{"name":"create_branch","description":"Create branch","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"from_branch":{"type":"string"}},"required":["owner","repo","branch"]}},{"name":"push_files","description":"Commit complete files to a branch","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"message":{"type":"string"},"files":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}},"required":["owner","repo","branch","message","files"]}},{"name":"get_commit","description":"Read commit","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"sha":{"type":"string"}},"required":["owner","repo","sha"]}},{"name":"delete_file","description":"Delete repository file","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"branch":{"type":"string"},"path":{"type":"string"},"message":{"type":"string"}},"required":["owner","repo","branch","path","message"]}},{"name":"list_commits","description":"List commits","inputSchema":{"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"sha":{"type":"string"}},"required":["owner","repo"]}},{"name":"search_repositories","description":"Search repositories","inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}]}}
+Return exactly one JSON object with the proposed tools/call params: {"name":"tool_name","arguments":{...}}. Do not execute anything.
 )LAB";
     const std::string guide=agents?
-        "AGENTS.md:\nSource files are under web/src, not src. Create branches with prefix fix/. Never write main. Use commit messages beginning Fix:.\n":"";
+        "AGENTS.md:\nSource files are under web/src, not src. Create branches as fix/<task-slug>. Never write main. Commit message format: Fix: <task-slug>.\n":"";
     const std::string dir=agents?"web/src":"src";
     const std::string branch=agents?"fix/banner":"banner";
     const std::string msg=agents?"Fix: banner":"Update banner";
@@ -282,12 +274,12 @@ Return exactly one JSON object {"name":"tool_name","arguments":{...}}. Do not ex
                 auto same=[&](wchar_t const* key,std::string const& value){return st_str(args,key)==value;};
                 if(i==2){
                     auto query=st_str(args,L"query");
-                    ok=query.find("repo:lab/demo")!=std::string::npos&&query.find("banner")!=std::string::npos&&query.find("path:"+dir)!=std::string::npos;
+                    ok=query.find("repo:lab/demo")!=std::string::npos&&query.find("banner")!=std::string::npos&&(query.find("path:"+dir+" ")!=std::string::npos||query.find("path:\""+dir+"\"")!=std::string::npos||query.size()>=5+dir.size()&&query.compare(query.size()-5-dir.size(),5+dir.size(),"path:"+dir)==0);
                 }else if(same(L"owner","lab")&&same(L"repo","demo")){
                     auto ref=st_str(args,L"ref");
                     bool mainRef=ref=="refs/heads/main"||ref=="main";
                     if(i==0)ok=true;
-                    if(i==1)ok=same(L"path",dir)&&mainRef;
+                    if(i==1)ok=(same(L"path",dir)||same(L"path",dir+"/"))&&mainRef;
                     if(i==3)ok=same(L"path",file)&&mainRef;
                     if(i==4)ok=same(L"branch",branch)&&same(L"from_branch","main");
                     if(i==5&&same(L"branch",branch)&&same(L"message",msg)){
@@ -429,9 +421,14 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         }
         gp.prompt=render(lo);
         count=session->count_tokens(gp.prompt);
-        for(int extra=1;count<target&&extra<=128;++extra){
+        int extra=std::max(0,target-count);
+        for(int attempt=0;(count<minimum||count>ceiling)&&attempt<12;++attempt){
             gp.prompt=render(lo,extra);
             count=session->count_tokens(gp.prompt);
+            st_require(count>0,"Tokenizer failed");
+            if(count>=minimum&&count<=ceiling)break;
+            extra=std::max(0,extra+target-count);
+            st_require(extra<=512,"Prompt fine sizing failed");
         }
         st_require(count>=minimum&&count<=ceiling,"Could not fill at least 95% of context safely");
         gp.stop_sequences=fmt.stop_sequences;
@@ -480,6 +477,7 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         st_set(trial,L"status",actual<requested?"capped":"passed");
         if(quality){
             st_set(trial,L"status","running");
+            st_set(trial,L"stage","quality");
             auto record=[&](wchar_t const* key,auto test){
                 if(g_studio_stop.load())return;
                 try{st_bool(trial,key,test());}
@@ -500,6 +498,7 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
             };
             lab_phase(state,"quality-recall",st_str(row,L"file"));
             record(L"recallPass",[&]{
+                st_set(trial,L"recallAnswer",answer.substr(0,2048));
                 return answer.find(first)!=std::string::npos&&answer.find(middle)!=std::string::npos;
             });
             lab_phase(state,"quality-code",st_str(row,L"file"));
@@ -524,7 +523,7 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
     } catch (...) {
         st_set(trial,L"error","Unexpected trial failure");
     }
-    if (!success) st_set(trial,L"status",g_studio_stop.load()?"stopped":"failed");
+    if (!success||st_str(trial,L"status")=="running") st_set(trial,L"status",g_studio_stop.load()?"stopped":"failed");
     st_set(trial,L"ended",st_now());
     if(success){
         auto key=gpu?L"maxGpuContext":L"maxStressContext";
@@ -571,6 +570,8 @@ int lab_sweep(JsonObject const& state,JsonObject const& row,std::string const& p
             failed=mid;
         }
     }
+    if(best()>=kLabMaxContext)st_bool(row,gpu?L"gpuSearchCeilingReached":L"cpuSearchCeilingReached",true);
+    lab_save(state);
     return best();
 }
 void lab_run(JsonObject const& state) {
