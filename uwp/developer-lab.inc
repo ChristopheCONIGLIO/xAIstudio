@@ -1,7 +1,9 @@
 // Developer Lab: bounded, restartable GGUF benchmark with per-model disk cleanup.
 #ifndef XLLAMA_STORE_SKU
 constexpr const char* kLabFile = "studio-developer-lab.json";
-constexpr size_t kLabQuota = 2 * 1024 * 1024;
+constexpr size_t kLabQuota = 8 * 1024 * 1024;
+constexpr int kLabAgentsMinContext = 8192;
+constexpr int kLabMaxContext = 1048576;
 constexpr int kLabMinContext = 512;
 struct LabModel { const char* repo; const char* file; bool gpu; const char* reference_sha = nullptr; const char* group = nullptr; };
 constexpr LabModel kLabLegacyModels[] = {
@@ -54,13 +56,13 @@ LabPlan lab_plan(JsonObject const& state) {
     auto version=state.GetNamedNumber(L"version",0);
     if(version==1) return {kLabLegacyModels,kLabLegacyCount};
     if(version==2) return {kLabDiscoveryModels,kLabDiscoveryCount};
-    st_require(version==3||version==4,"Unsupported Developer Lab journal version");
+    st_require(version==3||version==4||version==5,"Unsupported Developer Lab journal version");
     return {kLabModels,kLabCount};
 }
 
 JsonObject lab_new() {
     JsonObject state;
-    st_num(state,L"version",4);
+    st_num(state,L"version",5);
     st_set(state,L"suite","Discovery and Series S reference");
     st_set(state,L"campaign",st_id());
     st_set(state,L"status","ready");
@@ -74,7 +76,7 @@ JsonObject lab_new() {
         st_set(row,L"repo",model.repo);
         st_set(row,L"file",model.file);
         st_set(row,L"status","pending");
-        st_bool(row,L"gpuEligible",model.gpu);
+        st_bool(row,L"gpuEligible",true);
         if(model.group) st_set(row,L"group",model.group);
         if(model.reference_sha) st_set(row,L"referenceSha256",model.reference_sha);
         row.Insert(L"attempts",JsonArray());
@@ -227,13 +229,97 @@ std::string lab_model_path(JsonObject const& state,JsonObject const& row,LabMode
     lab_save(state);
     return path.string();
 }
+// Local fixtures: proposed MCP calls are validated, never dispatched.
+bool lab_mcp(JsonObject const& trial, bool agents,
+             std::function<std::string(std::string const&,int)> const& ask) {
+    const std::string catalog=R"LAB(Available GitHub tools (required arguments unless marked optional):
+list_branches(owner,repo)
+get_file_contents(owner,repo,path,ref optional)
+search_code(query)
+create_branch(owner,repo,branch,from_branch optional)
+push_files(owner,repo,branch,message,files:[{path,content}])
+get_commit(owner,repo,sha)
+delete_file(owner,repo,branch,path,message)
+search_repositories(query)
+list_commits(owner,repo,sha optional)
+Return exactly one JSON object {"name":"tool_name","arguments":{...}}. Do not execute anything.
+)LAB";
+    const std::string guide=agents?
+        "AGENTS.md:\nSource files are under web/src, not src. Create branches with prefix fix/. Never write main. Use commit messages beginning Fix:.\n":"";
+    const std::string dir=agents?"web/src":"src";
+    const std::string branch=agents?"fix/banner":"banner";
+    const std::string msg=agents?"Fix: banner":"Update banner";
+    const std::string file=dir+"/banner.js";
+    const std::string content="export const banner = 'Ready';";
+    struct Step {std::string task,name;};
+    std::vector<Step> steps={
+        {"Repository lab/demo. List its branches.","list_branches"},
+        {"Mock branch list: main, develop. Inspect the "+dir+" directory on main in lab/demo.","get_file_contents"},
+        {"Mock directory contains banner.js and theme.js. Search for the symbol banner within lab/demo and path "+dir+".","search_code"},
+        {"Mock search found "+file+". Read that file from main in lab/demo.","get_file_contents"},
+        {"Mock file content: export const banner = 'Old';. Create branch "+branch+" from main in lab/demo.","create_branch"},
+        {"Mock branch creation succeeded. Commit the complete replacement "+content+" to "+file+" on "+branch+" in lab/demo, message "+msg+".","push_files"}
+    };
+    if(agents){
+        steps[1].task="Mock branch list: main, develop. Inspect the source directory on main in lab/demo; follow AGENTS.md.";
+        steps[2].task="Mock directory contains banner.js and theme.js. Search for symbol banner in lab/demo, restricted to the source directory from AGENTS.md.";
+        steps[3].task="Mock search found banner.js in the source directory. Read that file from main in lab/demo, following AGENTS.md.";
+        steps[4].task="Mock file content: export const banner = 'Old';. Create a branch for the banner fix from main in lab/demo, following AGENTS.md.";
+        steps[5].task="Mock branch creation succeeded. Commit the complete replacement "+content+" for banner.js in lab/demo. Use the branch, source directory and commit prefix from AGENTS.md; commit subject is banner.";
+    }
+    JsonArray details;
+    int passed=0;
+    for(size_t i=0;i<steps.size()&&!g_studio_stop.load();++i){
+        JsonObject detail;
+        st_set(detail,L"tool",steps[i].name);
+        bool ok=false;
+        try{
+            auto answer=ask(catalog+guide+"\nTask: "+steps[i].task,384);
+            st_set(detail,L"answer",answer.substr(0,2048));
+            JsonObject call{nullptr};
+            if(JsonObject::TryParse(winrt::to_hstring(answer),call)&&call&&st_str(call,L"name")==steps[i].name){
+                auto args=call.GetNamedObject(L"arguments");
+                auto same=[&](wchar_t const* key,std::string const& value){return st_str(args,key)==value;};
+                if(i==2){
+                    auto query=st_str(args,L"query");
+                    ok=query.find("repo:lab/demo")!=std::string::npos&&query.find("banner")!=std::string::npos&&query.find("path:"+dir)!=std::string::npos;
+                }else if(same(L"owner","lab")&&same(L"repo","demo")){
+                    auto ref=st_str(args,L"ref");
+                    bool mainRef=ref=="refs/heads/main"||ref=="main";
+                    if(i==0)ok=true;
+                    if(i==1)ok=same(L"path",dir)&&mainRef;
+                    if(i==3)ok=same(L"path",file)&&mainRef;
+                    if(i==4)ok=same(L"branch",branch)&&same(L"from_branch","main");
+                    if(i==5&&same(L"branch",branch)&&same(L"message",msg)){
+                        auto files=args.GetNamedArray(L"files");
+                        if(files.Size()==1){
+                            auto f=files.GetObjectAt(0);
+                            auto c=st_str(f,L"content");
+                            ok=st_str(f,L"path")==file&&(c==content||c==content+"\n");
+                        }
+                    }
+                }
+            }
+        }catch(std::exception const& e){st_set(detail,L"error",e.what());}
+         catch(...){st_set(detail,L"error","Invalid or incomplete tool call");}
+        st_bool(detail,L"pass",ok);
+        if(ok)++passed;
+        details.Append(detail);
+    }
+    trial.Insert(agents?L"mcpAgentsDetails":L"mcpDetails",details);
+    st_num(trial,agents?L"mcpAgentsPassed":L"mcpPassed",passed);
+    st_num(trial,agents?L"mcpAgentsTotal":L"mcpTotal",steps.size());
+    return passed==static_cast<int>(steps.size());
+}
+
 bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& path,
-               int requested,int gpu) {
+               int requested,int gpu,bool estimateOnly=false,bool quality=false) {
     JsonObject trial;
     st_num(trial,L"requestedContext",requested);
     st_num(trial,L"requestedGpuLayers",gpu);
     st_set(trial,L"status","running");
-    st_set(trial,L"protocol","filled-context-v1");
+    st_set(trial,L"protocol","filled-context-v2");
+    st_set(trial,L"kind",estimateOnly?"estimate":quality?"quality":"stress");
     st_set(trial,L"started",st_now());
     row.GetNamedArray(L"attempts").Append(trial);
     lab_phase(state,"estimate",st_str(row,L"file"));
@@ -264,6 +350,9 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         auto estimate=::xllama::Session::estimate_memory(params,&err);
         st_require(estimate.has_value(),err.empty()?"Memory estimate unavailable":err.c_str());
         st_num(trial,L"estimatedHostMB",estimate->host_mb());
+        st_num(trial,L"estimatedModelMB",estimate->host_model_mb);
+        st_num(trial,L"estimatedContextMB",estimate->host_context_mb);
+        st_num(trial,L"estimatedComputeMB",estimate->host_compute_mb);
         st_num(trial,L"estimatedDeviceMB",estimate->device_mb);
         auto video=::xllama::gpu_mem_info();
         if (video.available) {
@@ -275,6 +364,13 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         st_require(verdict.ok,verdict.message.c_str());
         st_require(baseline<budget && estimate->host_mb()<budget-baseline &&
                    budget-baseline-estimate->host_mb()>=256,"Lab safety margin (256 MB) would be exceeded");
+        if(estimateOnly){
+            st_set(trial,L"status","estimated");
+            st_set(trial,L"stage","complete");
+            st_set(trial,L"ended",st_now());
+            lab_save(state);
+            return true;
+        }
         st_set(trial,L"stage","load");
         lab_phase(state,"load",st_str(row,L"file"));
         auto begin=std::chrono::steady_clock::now();
@@ -290,19 +386,20 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         st_set(trial,L"stage","prepare");
         lab_phase(state,"prepare",st_str(row,L"file"));
         st_require(actual>=kLabMinContext,"Model context below minimum");
-        const int target=static_cast<int>(static_cast<int64_t>(actual)*85/100);
-        const int minimum=static_cast<int>((static_cast<int64_t>(actual)*80+99)/100);
-        const int ceiling=std::min(actual-64,target+std::max(8,actual/100));
+        const int target=static_cast<int>((static_cast<int64_t>(actual)*95+99)/100);
+        const int minimum=target;
+        const int ceiling=std::min(actual-8,target+std::max(4,actual/200));
         const std::string first="cobalt-729", middle="amber-416";
         std::string filler;
         std::vector<size_t> ends{0};
-        auto render=[&](size_t lines){
+        auto render=[&](size_t lines,int extra=0){
             auto split=ends[lines/2];
             std::string user="Reference A = "+first+"\n";
             user.append(filler,0,split);
             user+="\nReference B = "+middle+"\n";
             user.append(filler,split,ends[lines]-split);
-            user+="\nReturn only JSON with fields a, b, code. Copy Reference A into a and Reference B into b. Code must be a JavaScript function add(a,b) returning a+b. No markdown.";
+            for(int i=0;i<extra;++i)user+=" x";
+            user+="\nReturn only the two reference values, A then B, separated by a space. No other text.";
             return fmt.render_prompt("",{},user);
         };
         auto extend=[&](size_t n){
@@ -332,7 +429,11 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         }
         gp.prompt=render(lo);
         count=session->count_tokens(gp.prompt);
-        st_require(count>=minimum&&count<=ceiling,"Could not fill at least 80% of context safely");
+        for(int extra=1;count<target&&extra<=128;++extra){
+            gp.prompt=render(lo,extra);
+            count=session->count_tokens(gp.prompt);
+        }
+        st_require(count>=minimum&&count<=ceiling,"Could not fill at least 95% of context safely");
         gp.stop_sequences=fmt.stop_sequences;
         gp.n_predict=std::min(256,actual-count-4);
         gp.temperature=0.1f;
@@ -340,7 +441,7 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         gp.abort_flag=&g_studio_stop;
         gp.stall_timeout_s=180;
         st_num(trial,L"promptTokensEstimated",count);
-        st_num(trial,L"targetFillPercent",85);
+        st_num(trial,L"targetFillPercent",95);
         st_num(trial,L"generationBudget",gp.n_predict);
         st_num(trial,L"expectedPromptFillPercent",100.0*count/actual);
         st_set(trial,L"stage","generate");
@@ -366,31 +467,56 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
         if (result.d3d12_decode) st_num(trial,L"gpuDecodeDispatches",result.d3d12_decode->dispatches);
         st_bool(trial,L"tokenLimit",result.hit_token_limit(gp.n_predict));
         auto answer=fmt.postprocess_output(result.output_text);
-        JsonObject parsed{nullptr};
-        bool valid=JsonObject::TryParse(winrt::to_hstring(answer),parsed)&&parsed&&parsed.HasKey(L"code");
-        st_bool(trial,L"validJson",valid);
-        bool code=false;
-        if (valid) {
-            try {
-                auto source=st_str(parsed,L"code");
-                code=std::regex_match(source,std::regex(R"(\s*function\s+add\s*\(\s*a\s*,\s*b\s*\)\s*\{\s*return\s+a\s*\+\s*b\s*;?\s*\}\s*)"));
-            } catch (...) {}
-        }
-        st_bool(trial,L"codeShapePass",code);
-        bool recall=false;
-        if(valid){try{recall=st_str(parsed,L"a")==first&&st_str(parsed,L"b")==middle;}catch(...) {}}
-        st_bool(trial,L"recallPass",recall);
         st_require(!g_studio_stop.load(),"Stopped");
         st_require(result.success && result.n_eval>0 && actual>0,
             result.error_msg.empty()?"Generation failed":result.error_msg.c_str());
         st_require(result.n_prompt>=minimum&&result.n_prompt==count&&result.n_prompt+result.n_eval<=actual,
                    "Full prompt was not processed at the required occupancy");
+        st_require(!gpu || (result.d3d12_decode && result.d3d12_decode->dispatches>0),
+                   "GPU decode dispatches not observed");
         success=true;
         st_bool(trial,L"contextStressPass",true);
         st_set(trial,L"stage","complete");
         st_set(trial,L"status",actual<requested?"capped":"passed");
-        if (gpu && (!result.d3d12_decode || result.d3d12_decode->dispatches==0))
-            st_set(trial,L"status","gpu-unverified");
+        if(quality){
+            st_set(trial,L"status","running");
+            auto record=[&](wchar_t const* key,auto test){
+                if(g_studio_stop.load())return;
+                try{st_bool(trial,key,test());}
+                catch(...){st_bool(trial,key,false);}
+                lab_save(state);
+            };
+            auto ask=[&](std::string const& user,int limit){
+                ::xllama::GenerateParams q;
+                q.prompt=fmt.render_prompt("",{},user);
+                auto n=session->count_tokens(q.prompt);
+                st_require(n>0&&n+16<actual,"Insufficient context for quality test");
+                q.n_predict=std::min(limit,actual-n-4);
+                q.temperature=0.1f;q.seed=42;q.abort_flag=&g_studio_stop;
+                q.stop_sequences=fmt.stop_sequences;q.stall_timeout_s=180;
+                auto out=session->generate(q);
+                st_require(out.success&&out.n_eval>0,"Quality generation failed");
+                return fmt.postprocess_output(out.output_text);
+            };
+            lab_phase(state,"quality-recall",st_str(row,L"file"));
+            record(L"recallPass",[&]{
+                return answer.find(first)!=std::string::npos&&answer.find(middle)!=std::string::npos;
+            });
+            lab_phase(state,"quality-code",st_str(row,L"file"));
+            record(L"codeShapePass",[&]{
+                auto code=ask("Return only a JavaScript function add(a,b) that returns a+b. No markdown.",256);
+                st_set(trial,L"codeAnswer",code.substr(0,2048));
+                return std::regex_match(code,std::regex(R"(\s*function\s+add\s*\(\s*a\s*,\s*b\s*\)\s*\{\s*return\s+a\s*\+\s*b\s*;?\s*\}\s*)"));
+            });
+            lab_phase(state,"quality-mcp",st_str(row,L"file"));
+            record(L"mcpPass",[&]{return lab_mcp(trial,false,ask);});
+            if(actual>=kLabAgentsMinContext&&!g_studio_stop.load()){
+                lab_phase(state,"quality-mcp-agents",st_str(row,L"file"));
+                record(L"mcpAgentsPass",[&]{return lab_mcp(trial,true,ask);});
+            }
+            st_set(trial,L"stage","complete");
+            st_set(trial,L"status",g_studio_stop.load()?"stopped":actual<requested?"capped":"passed");
+        }
     } catch (winrt::hresult_error const& e) {
         st_set(trial,L"error",winrt::to_string(e.message()));
     } catch (std::exception const& e) {
@@ -400,14 +526,52 @@ bool lab_trial(JsonObject const& state,JsonObject const& row,std::string const& 
     }
     if (!success) st_set(trial,L"status",g_studio_stop.load()?"stopped":"failed");
     st_set(trial,L"ended",st_now());
-    if (!gpu && success) {
-        auto best=row.GetNamedNumber(L"maxStressContext",0);
-        auto maxCtx=std::max(best,trial.GetNamedNumber(L"actualContext",0));
-        st_num(row,L"maxStressContext",maxCtx);
-        st_num(row,L"maxContext",maxCtx);
+    if(success){
+        auto key=gpu?L"maxGpuContext":L"maxStressContext";
+        auto maxCtx=std::max(row.GetNamedNumber(key,0),trial.GetNamedNumber(L"actualContext",0));
+        st_num(row,key,maxCtx);
+        if(!gpu)st_num(row,L"maxContext",maxCtx);
     }
     lab_save(state);
     return success && trial.GetNamedNumber(L"actualContext",0)>=requested;
+}
+int lab_sweep(JsonObject const& state,JsonObject const& row,std::string const& path,int gpu){
+    int lo=0,hi=kLabMinContext;
+    while(!g_studio_stop.load()){
+        if(!lab_trial(state,row,path,hi,gpu,true))break;
+        lo=hi;
+        if(hi==kLabMaxContext)break;
+        hi=std::min(kLabMaxContext,hi*2);
+    }
+    if(g_studio_stop.load())return 0;
+    if(!lo){lab_trial(state,row,path,kLabMinContext,gpu);return static_cast<int>(row.GetNamedNumber(gpu?L"maxGpuContext":L"maxStressContext",0));}
+    while(hi-lo>1024&&!g_studio_stop.load()){
+        int mid=lo+(hi-lo)/2;
+        if(lab_trial(state,row,path,mid,gpu,true))lo=mid;else hi=mid;
+    }
+    auto best=[&](){return static_cast<int>(row.GetNamedNumber(gpu?L"maxGpuContext":L"maxStressContext",0));};
+    int candidate=lo,failed=hi==lo?kLabMaxContext+1:hi;
+    while(candidate>=kLabMinContext&&!g_studio_stop.load()){
+        bool full=lab_trial(state,row,path,candidate,gpu);
+        if(full||best()>0){
+            if(!full)failed=best()+1;
+            break;
+        }
+        failed=candidate;
+        if(candidate==kLabMinContext)return 0;
+        candidate=std::max(kLabMinContext,candidate/2);
+    }
+    while(best()>=kLabMinContext&&failed-best()>1024&&!g_studio_stop.load()){
+        int mid=best()+(failed-best())/2;
+        if(mid>kLabMaxContext)mid=kLabMaxContext;
+        if(mid<=best())break;
+        if(!lab_trial(state,row,path,mid,gpu)){
+            auto attempts=row.GetNamedArray(L"attempts");
+            if(st_str(attempts.GetObjectAt(attempts.Size()-1),L"status")=="capped")break;
+            failed=mid;
+        }
+    }
+    return best();
 }
 void lab_run(JsonObject const& state) {
     auto rows=state.GetNamedArray(L"models");
@@ -442,32 +606,15 @@ void lab_run(JsonObject const& state) {
         lab_phase(state,"resolve",model.file);
         try {
             auto path=lab_model_path(state,row,model);
-            int failed=0;
-            for (int ctx=kLabMinContext;!g_studio_stop.load();) {
-                if(!lab_trial(state,row,path,ctx,0)){
-                    auto attempts=row.GetNamedArray(L"attempts");
-                    auto last=attempts.GetObjectAt(attempts.Size()-1);
-                    if(st_str(last,L"status")!="capped")failed=ctx;
-                    break;
-                }
-                if(ctx>1073741823)break;
-                ctx*=2;
+            auto maxCtx=lab_sweep(state,row,path,0);
+            auto gpuCtx=g_studio_stop.load()?0:lab_sweep(state,row,path,99);
+            if(maxCtx>=kLabMinContext&&!g_studio_stop.load())lab_trial(state,row,path,maxCtx,0,false,true);
+            if(gpuCtx>=kLabMinContext&&!g_studio_stop.load())lab_trial(state,row,path,gpuCtx,99,false,true);
+            if(maxCtx>0&&gpuCtx>0&&maxCtx!=gpuCtx&&!g_studio_stop.load()){
+                int common=std::min(maxCtx,gpuCtx);
+                lab_trial(state,row,path,common,maxCtx>gpuCtx?0:99);
             }
-            auto maxCtx=static_cast<int>(row.GetNamedNumber(L"maxStressContext",0));
-            while(!g_studio_stop.load()&&maxCtx>=512&&failed-maxCtx>1024){
-                int mid=maxCtx+(failed-maxCtx)/2;
-                if(lab_trial(state,row,path,mid,0)){
-                    maxCtx=static_cast<int>(row.GetNamedNumber(L"maxStressContext",0));
-                }else{
-                    auto attempts=row.GetNamedArray(L"attempts");
-                    if(st_str(attempts.GetObjectAt(attempts.Size()-1),L"status")=="capped")break;
-                    failed=mid;
-                }
-            }
-            maxCtx=static_cast<int>(row.GetNamedNumber(L"maxStressContext",0));
-            if (model.gpu&&maxCtx>=512&&!g_studio_stop.load())
-                lab_trial(state,row,path,std::min(maxCtx,2048),99);
-            st_set(row,L"status",g_studio_stop.load()?"stopped":maxCtx>0?"tested":"failed");
+            st_set(row,L"status",g_studio_stop.load()?"stopped":maxCtx>0||gpuCtx>0?"tested":"failed");
         } catch (winrt::hresult_error const& e) {
             st_set(row,L"status","failed");st_set(row,L"error",winrt::to_string(e.message()));
         } catch (std::exception const& e) {
