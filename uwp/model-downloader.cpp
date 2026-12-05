@@ -6,6 +6,7 @@
 // clang-format off
 #include "pch.h"
 #include "model-downloader.h"
+#include "studio-verified-models.h"
 #include <bcrypt.h>
 // clang-format on
 
@@ -1027,6 +1028,24 @@ std::vector<ManifestEntry> LoadModelManifest(ManifestTrust* trust, bool include_
             if (e.name.rfind(L"hf-",0)==0 && (e.kind==L"gguf" ||
                 (e.name.rfind(L"hf-img-",0)==0&&e.kind==L"diffusion")) && !FindManifestEntry(entries,e.name))
                 entries.push_back(std::move(e));
+        }
+    }
+    #endif
+    #ifndef XLLAMA_STORE_SKU
+    for (auto& e : entries) {
+        if (e.kind != L"gguf")
+            continue;
+        for (const auto& m : kStudioVerifiedModels) {
+            const std::wstring prefix = std::wstring(L"https://huggingface.co/") + m.repo + L"/resolve/";
+            if (e.hf_base_url.rfind(prefix, 0) != 0 || !m.context())
+                continue;
+            for (const auto& f : e.files) {
+                if (f.filename == m.file) {
+                    e.n_ctx = m.context();
+                    e.gpu_layers = m.layers();
+                    break;
+                }
+            }
         }
     }
     #endif
