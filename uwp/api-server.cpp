@@ -1340,6 +1340,25 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
         const auto before_load = ChatClock::now();
         const uint64_t loaded_generation = hub.generation;
         session = hub.ensure_locked(model, sp, &err, ::xllama::SessionOwner::Api);
+        if (!session && studio_abort && !studio_abort->load() && sp.n_gpu_layers > 0) {
+            const auto manifest=::xllama::LoadModelManifest();
+            const auto* entry=::xllama::FindManifestEntry(manifest,::xllama::utf8_to_wstring(model));
+            if(entry){
+                for(const auto& m : ::xllama::kStudioVerifiedModels){
+                    const auto prefix=std::wstring(L"https://huggingface.co/")+m.repo+L"/resolve/";
+                    if(!m.cpu||entry->hf_base_url.rfind(prefix,0)!=0)continue;
+                    bool match=false;
+                    for(const auto& f:entry->files)if(f.filename==m.file){match=true;break;}
+                    if(!match)continue;
+                    sp.n_gpu_layers=0;
+                    sp.n_ctx=context?std::min(*context,m.cpu):m.cpu;
+                    ::xllama::log_output("[studio] GPU session failed; retrying benchmarked CPU context\n");
+                    err.clear();
+                    session=hub.ensure_locked(model,sp,&err,::xllama::SessionOwner::Api);
+                    break;
+                }
+            }
+        }
         if (!session) {
             status =
                 ::xllama::is_memory_refusal(err) ? "400 Bad Request" : "500 Internal Server Error";
