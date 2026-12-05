@@ -1,5 +1,5 @@
 // V9: allocation-only search, then bounded short tests on each actual backend.
-constexpr const wchar_t* kLab9Fields[]={L"context",L"ramMB",L"prefill",L"decode",L"recall",L"mcpSystem",L"mcpUser",L"mcpNative",L"agents",L"coding",L"durationSec"};
+constexpr const wchar_t* kLab9Fields[]={L"context",L"workingContext",L"ramMB",L"prefill",L"decode",L"recall",L"mcpSystem",L"mcpUser",L"mcpNative",L"agents",L"coding",L"durationSec"};
 
 JsonObject lab9_result(int gpu) {
     JsonObject result;
@@ -33,7 +33,7 @@ void lab9_fill(JsonObject const& result,const char* status,bool all=false) {
 void lab9_fail(JsonObject const& result,std::string const& error) {
     st_set(result,L"status","failed");
     st_set(result,L"error",error);
-    lab9_fill(result,"KO",true);
+    lab9_fill(result,"KO");
 }
 double lab9_seconds(std::chrono::steady_clock::time_point begin) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count();
@@ -142,11 +142,43 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
         }
         st_require(!g_studio_stop.load(),"Stopped");
         st_require(static_cast<bool>(session),"No real session allocation succeeded");
-        const int actual=session->context_length();
-        st_num(result,L"context",actual);
+        const int allocated=session->context_length();
+        st_num(result,L"context",allocated);
         st_num(result,L"allocatedRequest",requested);
-        st_num(result,L"ramMB",working_set_mb());
         auto fmt=chat_format_for(filename,false);
+        std::string probeError;
+        bool usable=false;
+        while(!g_studio_stop.load()){
+            if(session){
+                eventStart(requested,"inference-probe");
+                try{
+                    GenerateParams q;
+                    q.prompt=fmt.render_prompt("",{},"Reply with the word Hello.");
+                    q.stop_sequences=fmt.stop_sequences;
+                    q.n_predict=8;
+                    q.temperature=0.1f;q.seed=42;q.stall_timeout_s=60;
+                    if(model_supports_reasoning_budget(filename))q.reasoning_budget=0;
+                    Lab9Deadline timer(90);q.abort_flag=&timer.abort;
+                    auto out=session->generate(q);
+                    st_require(!timer.timeout.load(),"TIMEOUT");
+                    st_require(!g_studio_stop.load(),"Stopped");
+                    st_require(out.success&&out.n_eval>0,"Inference probe generation failed");
+                    if(gpu)st_require(out.d3d12_decode&&out.d3d12_decode->dispatches>0,"GPU decode dispatches not observed");
+                    eventEnd("passed");usable=true;break;
+                }catch(winrt::hresult_error const& e){probeError=winrt::to_string(e.message());eventEnd("failed",probeError);}
+                catch(std::exception const& e){probeError=e.what();eventEnd("failed",probeError);}
+                catch(...){probeError="Unexpected inference probe failure";eventEnd("failed",probeError);}
+                session.reset();
+            }
+            if(requested<=kLabMinContext)break;
+            requested=std::max(kLabMinContext,requested-1024);
+            session=allocate(requested);
+        }
+        st_require(!g_studio_stop.load(),"Stopped");
+        if(!usable)throw std::runtime_error("No working inference context: "+probeError);
+        const int actual=session->context_length();
+        st_num(result,L"workingContext",actual);
+        st_num(result,L"ramMB",working_set_mb());
         auto tests=result.GetNamedObject(L"tests");
         auto run=[&](wchar_t const* key,const char* phase,auto fn){
             if(g_studio_stop.load())return;
@@ -208,6 +240,7 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
             auto d=tests.GetNamedObject(L"prefill");
             st_set(result,L"decode",st_str(d,L"status")=="TIMEOUT"?"TIMEOUT":"KO");
         }
+        if(perf.ValueType()==JsonValueType::String)throw std::runtime_error("Performance generation failed; see performance test details");
         if(gpu&&!backendVerified)throw std::runtime_error("GPU execution could not be verified; see performance test");
         run(L"recall","recall",[&](JsonObject const& d){
             auto answer=ask("","Reference A is cobalt-729. A workshop stores tools, checks dimensions, and records the result. Reference B is amber-416. The archive is indexed by date. Return only A and B in that order.",64);
