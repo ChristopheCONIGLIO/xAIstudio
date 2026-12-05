@@ -1029,14 +1029,14 @@ function setConfigTab(tab,refresh=true){const imported=tab==='import';$('general
 function bytesLabel(n){if(!Number.isFinite(n)||n<0)return 'Taille inconnue';return n>=1e9?(n/1e9).toFixed(2)+' Go':(n/1e6).toFixed(1)+' Mo'}
 
 let catalogCategory='conversation',catalogSource='installed',hfFiles=[],hfLoading=false,hfSerial=0,hfNext='',hfTimer=null,hfPending=false,hfPage=0;
-let libraryStorage=null;let librarySort='name',libraryDirection=1;const librarySelections=new Map();
+let verifiedCatalog=[];let libraryStorage=null;let librarySort='name',libraryDirection=1;const librarySelections=new Map();
 function catalogSubset(items,filter,query){return items.filter(m=>(!query||[m.display,m.id,m.kind,m.repo,m.filename,m.model_name].join(' ').toLowerCase().includes(query.toLowerCase()))&&(filter==='all'||filter==='installed'&&m.installed||filter==='available'&&!m.installed&&m.pullable))}
 function updateCatalogTabs(){
  const installed=catalogSource==='installed',remote=catalogSource==='hf';
  for(const [id,active] of [['catalogLocal',catalogSource==='local'],['catalogHf',remote],['catalogInstalled',installed]])$(id).setAttribute('aria-pressed',String(active));
  $('catalogFilter').hidden=true;
  $('catalogSearchHelp').textContent='';
- $('catalogNotice').textContent='';
+ $('catalogNotice').textContent=catalogSource==='local'?'* Allocation only; no successful inference. Maximum context is measured with short tests, not full-context validation.':'';
 }
 function resetHf(){clearTimeout(hfTimer);hfSerial++;hfFiles=[];hfNext='';hfLoading=false;hfPending=false;hfPage=0;librarySelections.clear()}
 function setCatalogSource(source){catalogSource=source;librarySort=source==='hf'?'downloads':'name';libraryDirection=source==='hf'?-1:1;resetHf();catalogMessage('');renderCatalog();if(source==='hf')searchHf();else refreshCatalog()}
@@ -1101,7 +1101,7 @@ function compatibility(m){
  return {rank:2,color:'orange',label:m.size_bytes>=4200000000?'Risque mémoire élevé':'À tester'}
 }
 function sortLibrary(groups){
- const val=(g,k)=>({name:g.name,quant:quantLabel(g.selected),inputs:modelModalities(g.selected).inputs.join(','),outputs:modelModalities(g.selected).outputs.join(','),size:Number(g.selected.size_bytes)||0,compat:compatibility(g.selected).rank,downloads:g.downloads,date:g.date})[k];
+ const val=(g,k)=>({name:g.name,quant:quantLabel(g.selected),inputs:modelModalities(g.selected).inputs.join(','),outputs:modelModalities(g.selected).outputs.join(','),size:Number(g.selected.size_bytes)||0,context:Number(g.selected.maxContext)||0,compat:compatibility(g.selected).rank,downloads:g.downloads,date:g.date})[k];
  return groups.sort((a,b)=>{const x=val(a,librarySort),y=val(b,librarySort);return libraryDirection*(typeof x==='number'?x-y:String(x||'').localeCompare(String(y||''),uiLocale()))||a.name.localeCompare(b.name,uiLocale())})
 }
 function libraryCell(row,child,cls=''){const td=wfElement('td',cls);if(typeof child==='string')td.textContent=child;else if(child)td.append(child);row.append(td);return td}
@@ -1109,12 +1109,12 @@ function libraryCell(row,child,cls=''){const td=wfElement('td',cls);if(typeof ch
 function modelRow(g,remote){
  const m=g.selected,row=wfElement('tr','library-model-row'),info=wfElement('div','library-model-name');
  info.append(wfElement('strong','',g.name));if(g.repo)info.append(wfElement('small','hf-model-repo',g.repo));if(m.filename)info.title=m.filename;libraryCell(row,info);
- const quant=wfElement('span','library-quant-static',quantLabel(m));quant.title=m.filename||m.display||m.id;libraryCell(row,quant);
+ if(catalogSource!=='local'){const quant=wfElement('span','library-quant-static',quantLabel(m));quant.title=m.filename||m.display||m.id;libraryCell(row,quant);}
  libraryCell(row,modalityTags(m,'inputs'));libraryCell(row,modalityTags(m,'outputs'));libraryCell(row,m.size_bytes>0?uiT(bytesLabel(m.size_bytes),true):'—','library-size');
- const c=compatibility(m),comp=wfElement('span','library-compat');const dot=wfElement('span','compat-dot compat-'+c.color);dot.setAttribute('aria-hidden','true');comp.append(dot,wfElement('span','',uiT(c.label)));comp.title=uiT(m.trustedCatalogue?'Modèle du catalogue Xbox.':'Modèle non testé sur la Xbox.');libraryCell(row,comp);
+ if(catalogSource==='local'){const cell=libraryCell(row,m.maxContext?Number(m.maxContext).toLocaleString(uiLocale())+(m.contextMeasured?'':' *'):'—');cell.title=m.contextMeasured?'Short inference measured; full context not tested':'Allocation only or no successful inference';}else{const c=compatibility(m),comp=wfElement('span','library-compat');const dot=wfElement('span','compat-dot compat-'+c.color);dot.setAttribute('aria-hidden','true');comp.append(dot,wfElement('span','',uiT(c.label)));comp.title=uiT(m.trustedCatalogue?'Modèle du catalogue Xbox.':'Modèle non testé sur la Xbox.');libraryCell(row,comp);}
  const installed=m.installed||catalog.some(x=>x.id===m.id&&x.installed);
  const button=wfElement('button',installed?'library-add installed':'library-add',uiT(m.id===pullTarget?'Installation…':installed?'Installé':m.pullable?'Ajouter':'Indisponible'));
- button.type='button';button.disabled=!!installed||!m.pullable||running||connecting||pulling||catalogLoading||!base;button.onclick=()=>pullModel(m,remote);
+ button.type='button';button.disabled=!!installed||!m.pullable||running||connecting||pulling||catalogLoading||!base;button.onclick=()=>m.benchmark?pullVerifiedModel(m):pullModel(m,remote);
  const action=libraryCell(row,button,'library-action');
  if(!remote&&installed&&m.source==='huggingface'&&m.kind==='gguf'){const context=wfElement('button','library-remove','Context '+(m.n_ctx||2048));context.type='button';context.disabled=running||connecting;context.onclick=()=>changeImportedContext(m);action.append(context)}
  if(!remote&&installed&&m.source==='huggingface'){const remove=wfElement('button','library-remove',uiT('Supprimer'));remove.type='button';remove.disabled=running||connecting;remove.onclick=()=>removeImportedModel(m);action.append(remove)}
@@ -1124,10 +1124,10 @@ function renderCatalog(){
  const root=$('catalogList'),remote=catalogSource==='hf',installed=catalogSource==='installed',scrollLeft=root.scrollLeft;root.replaceChildren();updateCatalogTabs();
  if(installed&&catalogOrigin===base&&base){const storage=wfElement('div','note');storage.style.cssText='padding:8px 0 12px;font-variant-numeric:tabular-nums';const label=(n)=>Number.isFinite(n)?uiT(bytesLabel(n),true):'—';storage.textContent=(uiLanguage==='fr'?'Stockage local des modèles : ':'Local model storage: ')+label(libraryStorage?.usedBytes)+(uiLanguage==='fr'?' utilisés · ':' used · ')+label(libraryStorage?.freeBytes)+(uiLanguage==='fr'?' disponibles':' available');root.append(storage)}
  const query=$('catalogSearch').value.trim().toLowerCase();
- const items=remote?hfFiles:installed?(base&&catalogOrigin===base?catalog.filter(m=>m.installed&&[m.display,m.id,m.kind,m.role].join(' ').toLowerCase().includes(query)):[]):catalogSubset(catalog,'all',query);
+ const items=remote?hfFiles:installed?(base&&catalogOrigin===base?catalog.filter(m=>m.installed&&[m.display,m.id,m.kind,m.role].join(' ').toLowerCase().includes(query)):[]):catalogSubset(verifiedCatalog,'all',query);
  const groups=sortLibrary(libraryGroups(items,remote));
  const table=wfElement('table','model-library-table'),thead=wfElement('thead',''),tr=wfElement('tr','');
- const cols=[['name','Modèle'],['quant','Quantification'],['inputs','Entrées'],['outputs','Sorties'],['size','Taille'],['compat','Compatibilité'],['','']];
+ const cols=catalogSource==='local'?[['name','Modèle'],['inputs','Entrées'],['outputs','Sorties'],['size','Taille'],['context','Max context'],['','']]:[['name','Modèle'],['quant','Quantification'],['inputs','Entrées'],['outputs','Sorties'],['size','Taille'],['compat','Compatibilité'],['','']];
  for(const [key,label] of cols){const th=wfElement('th','');th.scope='col';if(key){const btn=wfElement('button','library-sort',uiT(label));btn.type='button';if(librarySort===key){th.setAttribute('aria-sort',libraryDirection===1?'ascending':'descending');btn.append(wfElement('span','library-sort-arrow',libraryDirection===1?' ↑':' ↓'))}btn.onclick=()=>{if(librarySort===key)libraryDirection*=-1;else{librarySort=key;libraryDirection=['downloads','date','compat'].includes(key)?-1:1}renderCatalog()};th.append(btn)}tr.append(th)}
  thead.append(tr);table.append(thead);const body=wfElement('tbody','');for(const g of groups)body.append(modelRow(g,remote));table.append(body);root.append(table);root.scrollLeft=scrollLeft;
  if(remote&&(hfLoading||hfPending))root.append(wfElement('div','note hf-search-state',uiT('Recherche…')));
@@ -1137,7 +1137,7 @@ function renderCatalog(){
 async function refreshCatalog(force=false){
  if(catalogLoading||!base)return;
  const origin=base,serial=++catalogSerial;catalogLoading=true;renderCatalog();
- try{const j=await studioApi('catalogue');if(serial!==catalogSerial||origin!==base)return;catalog=Array.isArray(j.data)?j.data:[];libraryStorage=j.storage||null;catalogOrigin=origin;
+ try{const j=await studioApi('catalogue');if(serial!==catalogSerial||origin!==base)return;catalog=Array.isArray(j.data)?j.data:[];verifiedCatalog=Array.isArray(j.verified)?j.verified:[];libraryStorage=j.storage||null;catalogOrigin=origin;
   if(catalogSource!=='hf')catalogMessage('');renderChatModalities();
   const image=$('imageModel'),prior=image.value;image.replaceChildren();
   for(const m of catalog.filter(m=>m.category==='image'&&m.installed))image.add(new Option(m.display||m.id,m.id));
@@ -1501,6 +1501,18 @@ async function addGithubExamples(){
 $('ghExamples').onclick=addGithubExamples;
 let selectedPullLabel='';
 function readableModelName(id){const m=catalog.find(x=>x.id===id)||hfFiles.find(x=>x.id===id)||models.find(x=>x.id===id);return m?.display||m?.filename?.replace(/\.gguf$/i,'')||(m?.repo?m.repo.split('/').pop():'')||''}
+async function pullVerifiedModel(m){
+ if(running||connecting||pulling||!base)return;
+ try{
+  const result=await studioApi('hfFiles',{repo:m.repo,category:'conversation'});
+  const selected=(result.data||[]).find(x=>x.filename===m.filename);
+  if(!selected)throw Error('Exact benchmark GGUF is unavailable or exceeds the size limit');
+  let confirmed=false;
+  if(!m.contextMeasured||Number(selected.size_bytes)>=4200000000){confirmed=!!await studioDialog({title:'Memory risk',message:'This model may not have a working inference context. Continue?',action:'Download'});if(!confirmed)return}
+  selectedPullLabel=m.display;
+  await studioStart('pull',{model:selected.id,provider:'huggingface',repo:m.repo,filename:selected.filename,revision:selected.revision,sha256:selected.sha256,confirmed});
+ }catch(e){catalogMessage(networkError(e),'catalog-error')}
+}
 async function pullModel(m,remote=false){
  if(running||connecting||catalogLoading||!base||m.installed||!m.pullable||(!remote&&catalogOrigin!==base))return;
  let confirmed=false;
