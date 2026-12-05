@@ -1893,6 +1893,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
                 std::lock_guard<std::mutex> lock(g_studio_mutex);
                 // Network-only GitHub connection does not require idle inference.
                 st_require(!g_studio_github_connecting,"GitHub connection already in progress");
+                st_require(!g_studio_busy.load()||!g_studio_job||st_str(g_studio_job,L"kind")!="workflow","Finish the current workflow before changing its GitHub repository");
                 g_studio_github_connecting=true;
             }
             try{
@@ -2022,6 +2023,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
                 st_require(!g_studio_busy.load(),"Xbox is busy");
                 auto kind=st_str(request,L"kind");
                 st_require(kind=="workflow"||kind=="chat"||kind=="image"||kind=="pull"||kind=="audio","Unknown job");
+                st_require(kind!="workflow"||!g_studio_github_connecting,"Wait for the GitHub connection check before starting a workflow");
                 if (kind=="workflow"&&request.HasKey(L"data")) {
                     st_require(request.GetNamedNumber(L"expectedRevision",static_cast<double>(g_studio_workflow_rev))==static_cast<double>(g_studio_workflow_rev),
                                "Workflow changed on Xbox. Reload it before running.");
