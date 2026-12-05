@@ -35,6 +35,8 @@ class ModelDownloader {
 
     // The ONE process-wide gate, also used by the GUI USB importer.
     static ModelWriteGate& WriterGate();
+    struct DownloadStatus { std::wstring model; uint64_t completed = 0, total = 0; };
+    static DownloadStatus CurrentDownload();
     static constexpr const wchar_t* kBusyError = L"another model write is in progress";
 
     // Download files in |files| from |hf_repo_url|/<filename> to
