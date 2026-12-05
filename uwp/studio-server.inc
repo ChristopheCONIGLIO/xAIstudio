@@ -1480,6 +1480,38 @@ JsonArray st_catalogue() {
     }
     return rows;
 }
+JsonArray st_verified_catalogue(JsonArray const& installedRows) {
+    JsonArray rows;
+    auto manifest=::xllama::LoadModelManifest();
+    for(const auto& m : ::xllama::kStudioVerifiedModels){
+        JsonObject row;
+        auto repo=::xllama::wstring_to_utf8(m.repo),file=::xllama::wstring_to_utf8(m.file);
+        st_set(row,L"id",repo+"/"+file);
+        st_set(row,L"repo",repo);st_set(row,L"filename",file);
+        st_set(row,L"display",file.substr(0,file.size()-5));
+        st_set(row,L"kind","gguf");st_set(row,L"category","conversation");
+        st_bool(row,L"benchmark",true);st_bool(row,L"pullable",true);
+        st_num(row,L"maxContext",m.context()?m.context():m.allocated);
+        st_bool(row,L"contextMeasured",m.context()>0);
+        st_num(row,L"cpuContext",m.cpu);st_num(row,L"gpuContext",m.gpu);
+        st_bool(row,L"installed",false);
+        for(const auto& e:manifest){
+            const auto prefix=std::wstring(L"https://huggingface.co/")+m.repo+L"/resolve/";
+            if(e.kind!=L"gguf"||e.hf_base_url.rfind(prefix,0)!=0)continue;
+            for(const auto& f:e.files){
+                if(f.filename!=m.file)continue;
+                st_num(row,L"size_bytes",static_cast<double>(f.approx_bytes));
+                auto found=st_find(installedRows,::xllama::wstring_to_utf8(e.name));
+                if(found&&found.GetNamedBoolean(L"installed",false)){
+                    st_set(row,L"id",::xllama::wstring_to_utf8(e.name));
+                    st_bool(row,L"installed",true);
+                }
+            }
+        }
+        rows.Append(row);
+    }
+    return rows;
+}
 void st_download(::xllama::ManifestEntry const& entry,bool exact=false) {
     auto guard=g_pull_gate.try_acquire();
     st_require(guard.owns_lock(),"Another model download is running");
@@ -1521,14 +1553,25 @@ void st_hf_import(JsonObject const& request) {
     if (!root) {root=JsonObject();root.Insert(L"models",JsonArray());}
     auto rows=root.GetNamedArray(L"models");
     st_require(rows.Size()<256,"Local catalogue limit reached");
-    for (auto const& value:rows) st_require(st_str(value.GetObject(),L"name")!=id,"Model already registered");
+    for (auto const& value:rows) {
+        if(st_str(value.GetObject(),L"name")!=id)continue;
+        auto manifest=::xllama::LoadModelManifest();
+        auto* existing=::xllama::FindManifestEntry(manifest,::xllama::utf8_to_wstring(id));
+        st_require(existing&&existing->kind==L"gguf"&&existing->files.size()==1&&
+            existing->files.front().filename==::xllama::utf8_to_wstring(filename)&&
+            existing->files.front().sha256==::xllama::utf8_to_wstring(sha),"Registered model metadata differs");
+        st_download(*existing,true);
+        return;
+    }
     st_require(!::xllama::FindManifestEntry(::xllama::LoadModelManifest(),::xllama::utf8_to_wstring(id)),
                "Model identifier already exists");
     ::xllama::ManifestEntry entry;
     entry.name=::xllama::utf8_to_wstring(id);
     entry.display=::xllama::utf8_to_wstring(filename.substr(0,filename.size()-5));
     entry.kind=L"gguf";
-    entry.n_ctx=size>=kStudioModelWarn?512:2048;
+    const auto* verified=::xllama::studio_verified_model(::xllama::utf8_to_wstring(repo),::xllama::utf8_to_wstring(filename));
+    entry.n_ctx=verified&&verified->context()?verified->context():size>=kStudioModelWarn?512:2048;
+    if(verified&&verified->context())entry.gpu_layers=verified->layers();
     entry.hf_base_url=::xllama::utf8_to_wstring("https://huggingface.co/"+repo+"/resolve/"+revision);
     ::xllama::ModelFile file;
     file.filename=::xllama::utf8_to_wstring(filename); file.sha256=::xllama::utf8_to_wstring(sha);
@@ -1536,7 +1579,7 @@ void st_hf_import(JsonObject const& request) {
     JsonObject model, pin; JsonArray files;
     st_set(model,L"name",id); st_set(model,L"display",::xllama::wstring_to_utf8(entry.display));
     st_set(model,L"kind","gguf"); st_set(model,L"hf_base_url",::xllama::wstring_to_utf8(entry.hf_base_url));
-    st_set(model,L"model_name",repo); st_num(model,L"n_ctx",entry.n_ctx);
+    st_set(model,L"model_name",repo); st_num(model,L"n_ctx",entry.n_ctx);st_num(model,L"gpu_layers",entry.gpu_layers);
     if (selected.HasKey(L"modalities")) model.Insert(L"modalities",selected.GetNamedObject(L"modalities"));
     st_set(pin,L"filename",filename); st_set(pin,L"sha256",sha); st_num(pin,L"approx_bytes",static_cast<double>(size));
     files.Append(pin);model.Insert(L"files",files);
@@ -1837,7 +1880,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
         if (action=="hfSearch"||action=="hfFiles"||action=="catalogue"||action=="audioResult") {
             if (action=="hfSearch") {std::string next;out.Insert(L"data",st_hf_search(request,next));st_set(out,L"next",next);}
             else if (action=="hfFiles") out.Insert(L"data",st_str(request,L"category")=="image"?st_hf_image_files(st_str(request,L"repo")):st_hf_files(st_str(request,L"repo")));
-            else if (action=="catalogue") {out.Insert(L"data",st_catalogue());out.Insert(L"storage",st_model_storage());}
+            else if (action=="catalogue") {auto rows=st_catalogue();out.Insert(L"data",rows);out.Insert(L"verified",st_verified_catalogue(rows));out.Insert(L"storage",st_model_storage());}
             else {auto result=st_read("studio-audio.json"); if (result) out.Insert(L"data",result);else out.Insert(L"data",JsonValue::CreateNullValue());}
         } else if(action=="githubConnect"){
             st_require(!remote,"GitHub configuration requires the Xbox-hosted interface");
