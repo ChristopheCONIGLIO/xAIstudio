@@ -69,6 +69,7 @@
     #include "xllama/transient_job.h"
     #include "xllama/utf8_utils.h"
 
+    #include "lab-js.h"
     #include <algorithm>
     #include <cctype>
     #include <charconv>

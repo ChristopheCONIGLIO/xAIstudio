@@ -1,7 +1,7 @@
 // Developer Lab: bounded, restartable GGUF benchmark with per-model disk cleanup.
 #ifndef XLLAMA_STORE_SKU
 constexpr const char* kLabFile = "studio-developer-lab.json";
-constexpr size_t kLabQuota = 8 * 1024 * 1024;
+constexpr size_t kLabQuota = 16 * 1024 * 1024;
 constexpr int kLabAgentsMinContext = 8192;
 constexpr int kLabMaxContext = 1048576;
 constexpr int kLabMinContext = 512;
@@ -50,20 +50,35 @@ constexpr size_t kLabCount = sizeof(kLabModels) / sizeof(kLabModels[0]);
 constexpr size_t kLabDiscoveryCount = sizeof(kLabDiscoveryModels) / sizeof(kLabDiscoveryModels[0]);
 constexpr size_t kLabLegacyCount = sizeof(kLabLegacyModels) / sizeof(kLabLegacyModels[0]);
 constexpr const char* kLabPreviousFile = "studio-developer-lab-previous.json";
+const std::vector<LabModel>& lab9_models(){
+    static const std::vector<LabModel> models=[]{
+        std::vector<LabModel> out(kLabModels,kLabModels+kLabCount);
+        out.push_back({"unsloth/Qwen3.5-9B-GGUF","Qwen3.5-9B-Q3_K_S.gguf",false,nullptr,"Agent candidate"});
+        out.push_back({"LiquidAI/LFM3-1.7B-GGUF","LFM3-1.7B-Q8_0.gguf",false,nullptr,"Agent candidate"});
+        out.push_back({"bartowski/MiniCPM5-2B-GGUF","MiniCPM5-2B-Q4_K_M.gguf",false,nullptr,"Agent candidate"});
+        out.push_back({"bartowski/allenai_SERA-8B-GGUF","allenai_SERA-8B-Q3_K_S.gguf",false,nullptr,"Agent candidate"});
+        // Agent candidates run first, followed by the three existing initial candidates.
+        std::rotate(out.begin(),out.end()-4,out.end());
+        return out;
+    }();
+    return models;
+}
+JsonObject lab9_result(int gpu);
 
 struct LabPlan { const LabModel* models; size_t count; };
 LabPlan lab_plan(JsonObject const& state) {
     auto version=state.GetNamedNumber(L"version",0);
     if(version==1) return {kLabLegacyModels,kLabLegacyCount};
     if(version==2) return {kLabDiscoveryModels,kLabDiscoveryCount};
+    if(version==9) return {lab9_models().data(),lab9_models().size()};
     st_require(version==3||version==4||version==5||version==6||version==7,"Unsupported Developer Lab journal version");
     return {kLabModels,kLabCount};
 }
 
 JsonObject lab_new() {
     JsonObject state;
-    st_num(state,L"version",7);
-    st_set(state,L"suite","Discovery and Series S reference");
+    st_num(state,L"version",9);
+    st_set(state,L"suite","Allocation-only CPU/GPU and Coding Challenge");
     st_set(state,L"campaign",st_id());
     st_set(state,L"status","ready");
     st_set(state,L"phase","idle");
@@ -71,7 +86,7 @@ JsonObject lab_new() {
     st_num(state,L"activeIndex",-1);
     st_set(state,L"ownedDir","");
     JsonArray rows;
-    for (const auto& model:kLabModels) {
+    for (const auto& model:lab9_models()) {
         JsonObject row;
         st_set(row,L"repo",model.repo);
         st_set(row,L"file",model.file);
@@ -80,6 +95,10 @@ JsonObject lab_new() {
         if(model.group) st_set(row,L"group",model.group);
         if(model.reference_sha) st_set(row,L"referenceSha256",model.reference_sha);
         row.Insert(L"attempts",JsonArray());
+        JsonObject backends;
+        backends.Insert(L"cpu",lab9_result(0));
+        backends.Insert(L"gpu",lab9_result(99));
+        row.Insert(L"backendResults",backends);
         rows.Append(row);
     }
     state.Insert(L"models",rows);
@@ -669,7 +688,10 @@ int lab_sweep(JsonObject const& state,JsonObject const& row,std::string const& p
     if(best()>=kLabMaxContext)st_bool(row,gpu?L"gpuSearchCeilingReached":L"cpuSearchCeilingReached",true);
     return finish();
 }
+#include "developer-lab-v9.inc"
+
 void lab_run(JsonObject const& state) {
+    if(state.GetNamedNumber(L"version",0)==9){lab9_run(state);return;}
     auto rows=state.GetNamedArray(L"models");
     auto plan=lab_plan(state);
     int next=static_cast<int>(state.GetNamedNumber(L"nextIndex",0));
@@ -795,7 +817,14 @@ void lab_resume_on_start() {
                 std::lock_guard<std::mutex> lock(g_studio_mutex);
                 if (g_studio_busy.load()) return;
                 auto state=st_read(kLabFile);
-                if (state&&st_str(state,L"status")=="running") lab_launch_locked(state);
+                if (state&&st_str(state,L"status")=="running"){
+                    if(state.GetNamedNumber(L"version",0)==9)lab_launch_locked(state);
+                    else{
+                        st_set(state,L"status","paused");
+                        st_set(state,L"error","Legacy campaign paused by V9 upgrade. Export its results or start a new campaign.");
+                        lab_save_locked(state);
+                    }
+                }
             } catch (...) {::xllama::log_output("[core117] Developer Lab recovery deferred\n");}
         }).detach();
     } catch (...) {::xllama::log_output("[core117] Developer Lab startup worker unavailable\n");}
@@ -807,7 +836,7 @@ JsonObject lab_status_locked() {
     st_bool(state,L"stopRequested",g_studio_stop.load()&&g_studio_busy.load());
     st_num(state,L"currentMemoryMB",::xllama::working_set_mb());
     st_num(state,L"memoryLimitMB",::xllama::app_memory_limit_mb());
-    st_num(state,L"nextCampaignModels",kLabCount);
+    st_num(state,L"nextCampaignModels",lab9_models().size());
     st_bool(state,L"hasPrevious",static_cast<bool>(::xllama::read_local_file(kLabPreviousFile)));
     if (g_studio_job&&st_str(g_studio_job,L"kind")=="lab") {
         st_num(state,L"downloadDone",g_studio_job.GetNamedNumber(L"completed",0));

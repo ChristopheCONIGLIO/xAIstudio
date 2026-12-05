@@ -32,6 +32,17 @@ runs:
         bash scripts/apply-llama-patches.sh
         python scripts/check-uwp-sources.py
 
+    - name: Validate Developer Lab repair exercises and JS sandbox
+      if: inputs.variant == 'unified' && inputs.store_sku != 'true'
+      shell: pwsh
+      run: |
+        cmake -S tests/lab-js -B build/lab-js-selftest -G "Visual Studio 17 2022" -A x64
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        cmake --build build/lab-js-selftest --config Release
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        ctest --test-dir build/lab-js-selftest -C Release --output-on-failure
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
     - name: Restore NuGet packages
       shell: pwsh
       working-directory: uwp
