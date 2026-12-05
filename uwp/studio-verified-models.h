@@ -7,8 +7,8 @@ struct StudioVerifiedModel {
     int cpu;
     int gpu;
     int allocated;
-    constexpr int context() const { return cpu > gpu ? cpu : gpu; }
-    constexpr int layers() const { return gpu > 0 && gpu >= cpu && std::wstring_view(file) != L"LFM2.5-350M-QAD-Q4_0.gguf" ? 99 : 0; }
+    constexpr int context() const { return layers() ? gpu : cpu; }
+    constexpr int layers() const { return gpu > 0 ? 99 : 0; }
 };
 // Core117 final V9 export, 2026-12-05; zero means no successful decode.
 inline constexpr StudioVerifiedModel kStudioVerifiedModels[] = {
