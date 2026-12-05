@@ -40,7 +40,7 @@ set_target_properties(model-logits PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_
 # Linux CPU arm (no D3D12 device) must leave them empty.
 add_executable(bench-row bench-row.cpp
     "${bridge}/inference.cpp" "${bridge}/bench.cpp" "${bridge}/chat_prompt.cpp"
-    "${bridge}/thinking_split.cpp" "${bridge}/prompt_budget.cpp" "${bridge}/ggml_d3d12.cpp"
+    "${bridge}/thinking_split.cpp" "${bridge}/reasoning_budget.cpp" "${bridge}/prompt_budget.cpp" "${bridge}/ggml_d3d12.cpp"
     "${bridge}/platform.cpp" "${bridge}/path_utils.cpp" "${bridge}/local_knob.cpp")
 target_compile_features(bench-row PRIVATE cxx_std_17)
 target_compile_definitions(bench-row PRIVATE XLLAMA_USE_LLAMA=1)

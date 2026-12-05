@@ -67,7 +67,7 @@ shell=()
 for f in "${files[@]}"; do
 	[[ -f "$f" ]] || continue
 	case "$f" in
-	llama.cpp/* | build/* | build-uwp-test/*) ;;
+	vendor/duktape/*.c | vendor/duktape/*.h | llama.cpp/* | build/* | build-uwp-test/*) ;;
 	*.cpp | *.h | *.c) cxx+=("$f") ;;
 	*.md | *.markdown) markdown+=("$f") ;;
 	scripts/*.sh) shell+=("$f") ;;

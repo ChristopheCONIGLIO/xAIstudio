@@ -23,7 +23,7 @@
     PhonePublisherId="00000000-0000-0000-0000-000000000000" />
 
   <Properties>
-    <DisplayName>xAI studio</DisplayName>
+    <DisplayName>core 117</DisplayName>
     <PublisherDisplayName>ChristopheCONIGLIO</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
@@ -48,13 +48,13 @@
          whose wWinMain calls CoreApplication::Run(winrt::make<App>()). -->
     <Application Id="xllama" Executable="xllama.exe" EntryPoint="xllama.App">
       <uap:VisualElements
-        DisplayName="xAI studio"
-        Description="Local LLM inference for Xbox Series S and Series X"
-        BackgroundColor="#F1F8F0"
+        DisplayName="core 117"
+        Description="Local AI studio for Xbox Series X and Series S"
+        BackgroundColor="#FFFFFF"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">
-        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" ShortName="xAI studio" />
-        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#F1F8F0" />
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" ShortName="core 117" />
+        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#FFFFFF" />
         <uap:InitialRotationPreference>
           <uap:Rotation Preference="landscape" />
         </uap:InitialRotationPreference>

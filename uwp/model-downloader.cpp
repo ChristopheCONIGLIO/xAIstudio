@@ -239,7 +239,7 @@ IAsyncAction ModelDownloader::DownloadAsync(std::wstring hf_repo_url, std::wstri
                                             std::vector<ModelFile> files, CoreDispatcher dispatcher,
                                             std::function<void(uint64_t, uint64_t)> on_progress,
                                             std::function<void(bool, std::wstring)> on_done,
-                                            std::vector<std::wstring> publish_files) {
+                                            std::vector<std::wstring> publish_files, bool exact_size) {
     ModelWriteOperation writer(WriterGate(), std::filesystem::path(local_dir));
     bool finished = false;
     auto done = [&writer, &on_done, &finished](bool ok, std::wstring error) {
@@ -520,6 +520,12 @@ IAsyncAction ModelDownloader::DownloadAsync(std::wstring hf_repo_url, std::wstri
 
                     if (read_buf.Length() == 0)
                         break;
+                    if (exact_size && (bytes_done-bytes_before>f.approx_bytes ||
+                        read_buf.Length()>f.approx_bytes-(bytes_done-bytes_before))) {
+                        last_err=L"Download exceeded the verified file size";
+                        write_failed=true;
+                        break;
+                    }
 
                     // A write failure (disk full) must not leave the .part
                     // behind: it would hold the space the next attempt needs.
@@ -578,6 +584,12 @@ IAsyncAction ModelDownloader::DownloadAsync(std::wstring hf_repo_url, std::wstri
                 out_writer.DetachStream();
                 out_stream = nullptr;
 
+                if (exact_size && bytes_done-bytes_before!=f.approx_bytes) {
+                    try { co_await out_file.DeleteAsync(); } catch (...) {}
+                    if (dispatcher) co_await winrt::resume_foreground(dispatcher);
+                    done(false,L"Download size does not match Hugging Face metadata");
+                    co_return;
+                }
                 // Verify the complete staged file before replacing a usable target.
                 // Unavailable is a failure here: we just wrote the bytes.
                 if (!f.sha256.empty() && file_sha256_result(local_dir_fs / (f.filename + L".part"),
@@ -1007,6 +1019,17 @@ std::vector<ManifestEntry> LoadModelManifest(ManifestTrust* trust, bool include_
         log_output("[manifest] merging LocalState\\manifest.json override (per-entry)\n");
         merge_manifest_entries(entries, std::move(override_entries));
     }
+    #ifndef XLLAMA_STORE_SKU
+    if (include_local_override) {
+        auto local=winrt::Windows::Storage::ApplicationData::Current().LocalFolder();
+        auto imported=read_manifest_file(std::wstring(local.Path().c_str())+L"\\studio-models.json");
+        for (auto& e:imported) {
+            if (e.name.rfind(L"hf-",0)==0 && (e.kind==L"gguf" ||
+                (e.name.rfind(L"hf-img-",0)==0&&e.kind==L"diffusion")) && !FindManifestEntry(entries,e.name))
+                entries.push_back(std::move(e));
+        }
+    }
+    #endif
     if (!entries.empty())
         return entries;
     // 3. Built-in fallback — the historical hardcoded catalogue, so the app

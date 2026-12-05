@@ -328,6 +328,14 @@ class LlamaSession final : public Session {
         if (!ensure_ctx(&res.error_msg))
             return res;
         llama_context* ctx = m_ctx.get();
+        res.gpu_layers = m_gpu_layers;
+        D3d12PhaseStats gpu_phase;
+        if (m_gpu_layers > 0) {
+            ggml_d3d12_take_stats(nullptr);
+            const auto gpu_memory = gpu_mem_info();
+            res.gpu_mem_mb = gpu_memory.current_mb;
+            res.gpu_budget_mb = gpu_memory.budget_mb;
+        }
 
         // KV-cache reuse: a continuation turn (reuse_kv && !reset_kv) keeps the
         // existing cache and appends the delta; otherwise re-prefill the full
@@ -720,6 +728,8 @@ class LlamaSession final : public Session {
                                   .count();
             wd.prefill_done(n_prefilled, res.t_p_eval_ms);
         }
+        if (m_gpu_layers > 0 && ggml_d3d12_take_stats(&gpu_phase))
+            res.d3d12_prefill = D3d12PhaseTotals{gpu_phase.dispatches, gpu_phase.submissions};
         res.n_p_eval = n_prefilled;
         res.n_prompt = static_cast<int>(tokens.size());
 
@@ -806,8 +816,21 @@ class LlamaSession final : public Session {
         dlp.prompt_lookup = m_prompt_lookup;
         dlp.token_history = &m_kv_tokens;
         dlp.watchdog = &wd;
+        // #680: the reasoning budget, armed inside the block when the prompt
+        // already opened it (a template's thinking prefill).
+        ReasoningBudgetMeter budget(
+            gp.reasoning_budget,
+            !thinking_prefill_at_end(gp.prompt, ThinkingMarkup::ThinkTags).empty());
+        const std::vector<llama_token> reasoning_close =
+            gp.reasoning_budget >= 0 ? tokenize_reasoning_close(vocab) : std::vector<llama_token>{};
+        if (gp.reasoning_budget >= 0) {
+            dlp.reasoning_budget = &budget;
+            dlp.reasoning_close = &reasoning_close;
+        }
         wd.enter_decode(n_predict_eff);
         DecodeLoopResult dlr = decode_loop(dlp, res.output_text);
+        if (m_gpu_layers > 0 && ggml_d3d12_take_stats(&gpu_phase))
+            res.d3d12_decode = D3d12PhaseTotals{gpu_phase.dispatches, gpu_phase.submissions};
         const int n_generated = dlr.n_generated;
 
         res.t_eval_ms =

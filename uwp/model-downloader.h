@@ -51,7 +51,7 @@ class ModelDownloader {
                   winrt::Windows::UI::Core::CoreDispatcher dispatcher,
                   std::function<void(uint64_t, uint64_t)> on_progress,
                   std::function<void(bool, std::wstring)> on_done,
-                  std::vector<std::wstring> publish_files = {});
+                  std::vector<std::wstring> publish_files = {}, bool exact_size = false);
 
     // Restore the last atomically backed-up generation. The callback is invoked
     // on |dispatcher|. Store callers must expose this only as an explicit

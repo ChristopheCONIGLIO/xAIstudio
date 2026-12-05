@@ -28,6 +28,8 @@ struct HttpHead {
     std::string method;
     std::string path; // query string removed
     size_t content_length = 0;
+    bool studio_request = false;
+    bool studio_cross_site = false;
     size_t body_start = 0; // offset of the body in the bytes parsed
 };
 

@@ -18,6 +18,14 @@
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Networking.Sockets.h>
 #include <winrt/Windows.System.Threading.h>
+#include <winrt/Windows.Web.Http.h>
+#include <winrt/Windows.Web.Http.Filters.h>
+#include <winrt/Windows.Media.SpeechSynthesis.h>
+#include <winrt/Windows.Security.Cryptography.h>
+#include <winrt/Windows.Security.Cryptography.Core.h>
+#include <winrt/Windows.Security.ExchangeActiveSyncProvisioning.h>
+#include <winrt/Windows.Storage.h>
+#include <winrt/Windows.Storage.Streams.h>
 // clang-format on
 
     #include "inference-bridge.h"
@@ -33,6 +41,8 @@
     #include "xllama/api_request_fields.h"
     #include "xllama/api_sampling.h"
     #include "xllama/app_settings.h"
+    #include "xllama/asr.h"
+    #include "xllama/audio_pcm.h"
     #include "xllama/chat_prompt.h"
     #include "xllama/compute_admission.h"
     #include "xllama/diffusion/request.h"
@@ -59,6 +69,7 @@
     #include "xllama/transient_job.h"
     #include "xllama/utf8_utils.h"
 
+    #include "lab-js.h"
     #include <algorithm>
     #include <cctype>
     #include <charconv>
@@ -70,6 +81,11 @@
     #include <ctime>
     #include <exception>
     #include <filesystem>
+    #include <functional>
+    #include <regex>
+    #include <stdexcept>
+    #include <thread>
+    #include <unordered_set>
     #include <memory>
     #include <mutex>
     #include <optional>
@@ -150,6 +166,7 @@ struct HttpRequest {
     std::string method;
     std::string path;
     std::string body;
+    bool studio_request = false;
     // 0 = a complete, exactly framed request. Otherwise the 4xx to answer with
     // (parse_http_head's codes, 400 for a short body, 408 past a deadline).
     int status = 400;
@@ -203,7 +220,9 @@ HttpRequest read_request(StreamSocket const& socket) {
         if (got == 0)
             break;
     }
-    const ::xllama::HttpHead head = ::xllama::parse_http_head(data);
+    const auto candidate = ::xllama::parse_http_head(data, 24 * 1024 * 1024);
+    const auto head = candidate.path == "/studio" && candidate.studio_request &&
+        !candidate.studio_cross_site ? candidate : ::xllama::parse_http_head(data);
     if (head.status != 0) {
         req.status = head.status;
         req.error = head.error;
@@ -211,8 +230,10 @@ HttpRequest read_request(StreamSocket const& socket) {
     }
     req.method = head.method;
     req.path = head.path;
+    req.studio_request = head.studio_request && !head.studio_cross_site;
 
-    const auto body_deadline = clock::now() + ::xllama::kHttpBodyDeadline;
+    const auto body_deadline = clock::now() + (req.path == "/studio" && req.studio_request ?
+        std::chrono::seconds(60) : ::xllama::kHttpBodyDeadline);
     while (data.size() - head.body_start < head.content_length) {
         const int64_t got = load(body_deadline);
         if (got < 0)
@@ -1062,7 +1083,7 @@ std::string write_tool_proposal(::xllama::GenerateParams gp, const ::xllama::Too
 // schema lives in the template's system prefix, so a pinned plain-chat prefix would be wrong.
 std::string handle_tool_proposal_locked(const ::xllama::ApiRequestFields& fields,
                                         ::xllama::ToolRequest& request, ::xllama::Session* session,
-                                        const std::string& model, bool thinking,
+                                        const std::string& model, bool thinking, int reasoning_budget,
                                         bool model_is_coding, int policy_n_ctx, int n_predict,
                                         const ::xllama::SamplingOverrides& model_sampling,
                                         ::xllama::ApiActivity::Ticket& ticket, const char*& status,
@@ -1088,6 +1109,7 @@ std::string handle_tool_proposal_locked(const ::xllama::ApiRequestFields& fields
     ::xllama::GenerateParams gp;
     gp.reuse_kv = false;
     gp.n_predict = n_predict;
+    gp.reasoning_budget = reasoning_budget;
     fill_sampling(fields, model_sampling, gp);
     ::xllama::ToolTemplateFit fit;
     try {
@@ -1164,7 +1186,12 @@ std::string handle_tool_proposal_locked(const ::xllama::ApiRequestFields& fields
 std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const std::string& body,
                                const char*& status, ::xllama::ApiActivity::Ticket& ticket,
                                StreamSocket const& socket, bool stream, ChatResponse& response,
-                               const ::xllama::OllamaRequest* native, bool thinking) {
+                               const ::xllama::OllamaRequest* native, const ::xllama::ReasoningDecision& reasoning,
+                               std::atomic<bool>* studio_abort = nullptr,
+                               std::function<void(std::string_view, std::string_view)> studio_progress = {},
+                               std::function<void()> studio_token = {},
+                               std::function<void(int,int)> studio_context = {}) {
+    const bool thinking = reasoning.thinking;
     // A tool proposal is parsed here and executed by the client. This process
     // does not run tools. Plain chat (no schema, empty tools, tool_choice none)
     // stays on ChatFormat below. A native transcript that replays tool calls
@@ -1282,6 +1309,17 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
             status = "400 Bad Request";
             return openai_error_json(sampling_error);
         }
+        if (reasoning.budget != ::xllama::kReasoningBudgetOff) {
+            if (::xllama::Session::backend_for(sp) != ::xllama::Backend::LlamaCpp) {
+                status = "400 Bad Request";
+                return openai_error_json(::xllama::kOrtReasoningBudgetError,
+                    ::xllama::kReasoningBudgetUnsupportedCode, reasoning.budget_param);
+            }
+            if (const auto error=::xllama::reasoning_budget_room_error(reasoning.budget,n_predict);!error.empty()) {
+                status="400 Bad Request";
+                return openai_error_json(std::string(reasoning.budget_param)+" "+error,"invalid_value",reasoning.budget_param);
+            }
+        }
         if (proposal && ::xllama::Session::backend_for(sp) != ::xllama::Backend::LlamaCpp) {
             status = "400 Bad Request";
             return openai_error_json(
@@ -1336,11 +1374,12 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
                 return openai_error_json(loaded_limit.error);
             }
             n_predict = loaded_limit.value;
+            if(const auto error=::xllama::reasoning_budget_room_error(reasoning.budget,n_predict);!error.empty()) {status="400 Bad Request";return openai_error_json(std::string(reasoning.budget_param)+" "+error,"invalid_value",reasoning.budget_param);}
         }
     }
 
     if (proposal)
-        return handle_tool_proposal_locked(fields, request, session, model, thinking,
+        return handle_tool_proposal_locked(fields, request, session, model, thinking, reasoning.budget,
                                            model_is_coding, policy_n_ctx, n_predict, model_sampling,
                                            ticket, status, socket, stream, response);
 
@@ -1358,6 +1397,7 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
     // Validated above, before the model load: the budget below needs to know how
     // much room the reply asks for.
     gp.n_predict = n_predict;
+    gp.reasoning_budget = reasoning.budget;
 
     // Same budget as the chat UI, same primitive, same tokenizer: the oldest
     // messages[] entries are dropped until the prompt plus the requested reply fit
@@ -1380,6 +1420,7 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
                                  " oldest message(s) to fit n_ctx " + std::to_string(policy_n_ctx) +
                                  "\n");
         gp.prompt = fit.prompt;
+        if(studio_context)studio_context(fit.n_tokens,policy_n_ctx);
     }
     fill_sampling(fields, model_sampling, gp);
     // Client-supplied stop: a string or an array of strings, added to the
@@ -1459,8 +1500,38 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
     }
     ::xllama::ReasoningTokenCounter reasoning_tokens(fmt.reasoning_prefill(),
                                                      fmt.thinking_markup); // #585
-    gp.on_token = [&reasoning_tokens](std::string_view piece) { reasoning_tokens.push(piece); };
+    ::xllama::StopSequenceFilter studio_filter(gp.stop_sequences);
+    std::optional<::xllama::ThinkingStreamSplitter> studio_splitter;
+    if (studio_progress && fmt.strip_thinking_content)
+        studio_splitter.emplace(fmt.reasoning_prefill(), fmt.thinking_markup);
+    auto studio_send = [&](std::string_view piece, bool finishing) {
+        if (!studio_progress)
+            return;
+        if (studio_splitter) {
+            auto split = studio_splitter->push(piece);
+            if (finishing) {
+                auto tail = studio_splitter->finish();
+                split.content += tail.content;
+                split.reasoning += tail.reasoning;
+            }
+            studio_progress(split.content, split.reasoning);
+        } else {
+            studio_progress(piece, {});
+        }
+    };
+    if (studio_abort) {
+        gp.abort_flag = studio_abort;
+        gp.abort_reason = ::xllama::AbortReason::ClientDisconnect;
+    }
+    gp.on_token = [&](std::string_view piece) {
+        if (studio_token) studio_token();
+        reasoning_tokens.push(piece);
+        if (studio_progress)
+            studio_send(studio_filter.push(piece), false);
+    };
     const ::xllama::InferenceResult r = session->generate(gp);
+    if (studio_progress)
+        studio_send(studio_filter.finish(), true);
     if (!r.success) {
         status = "500 Internal Server Error";
         return openai_error_json("generation failed: " + r.error_msg);
@@ -1602,6 +1673,7 @@ std::string models_json() {
         const bool chat = ::xllama::role_is_chat(m.role);
         m.reasoning = ::xllama::model_is_thinking(id);
         m.reasoning_control = chat && ::xllama::model_supports_reasoning_control(id);
+        m.reasoning_budget = chat && m.kind == "gguf" && ::xllama::model_supports_reasoning_budget(id);
         m.tools = m.kind == "gguf" && chat && gguf_model_renders_tools(id);
         // What a chat request that sets no sampling field gets for this model.
         m.has_sampling = chat && m.kind != "diffusion";
@@ -2031,7 +2103,9 @@ std::string handle_training_status() {
 }
 
 // POST /v1/images/generations — same guardrails as the Image dialog (steps 1–4).
-std::string handle_images_locked(const std::string& body, const char*& status) {
+std::string handle_images_locked(const std::string& body, const char*& status,
+                                 std::atomic<bool>* studio_abort = nullptr,
+                                 const std::string& studio_model = ::xllama::diffusion::kDiffusionModel) {
     JsonObject root{nullptr};
     if (!JsonObject::TryParse(winrt::to_hstring(body), root) || root == nullptr) {
         status = "400 Bad Request";
@@ -2059,7 +2133,7 @@ std::string handle_images_locked(const std::string& body, const char*& status) {
         if (!::xllama::write_local_text("prompt.txt", prompt) ||
             !::xllama::write_local_text("diffuse-steps.txt", std::to_string(steps)) ||
             !::xllama::write_local_text("diffuse-seed.txt", std::to_string(seed)) ||
-            !::xllama::write_local_text("diffuse-model.txt", diff::kDiffusionModel)) {
+            !::xllama::write_local_text("diffuse-model.txt", studio_model)) {
             status = "500 Internal Server Error";
             return openai_error_json("cannot write the image request to LocalState");
         }
@@ -2067,10 +2141,14 @@ std::string handle_images_locked(const std::string& body, const char*& status) {
             ::xllama::utf8_to_wstring(::xllama::resolve_local_path("diffuse-cancel.flag")).c_str());
     }
 
+    if (studio_abort && studio_abort->load()) {
+        status = "409 Conflict";
+        return openai_error_json("Stopped");
+    }
     // The caller holds hub.mtx. Free the resident chat model first when the
     // pipeline would not fit next to it (#548).
     if (::xllama::make_room_for_transient_job_locked(
-            ::xllama::session_hub(), ::xllama::CatalogueHeadroomMb(diff::kDiffusionModel),
+            ::xllama::session_hub(), ::xllama::CatalogueHeadroomMb(studio_model),
             ::xllama::working_set_mb(), ::xllama::app_memory_limit_mb()))
         ::xllama::log_output(
             "[xllama] api: released the resident chat model to fit the image pipeline\n");
@@ -2428,6 +2506,8 @@ const char* framing_status(int code) {
     }
 }
 
+#include "studio-server.inc"
+
 // Serve one accepted socket. Runs on a thread-pool work item, never inline
 // in ConnectionReceived: the listener does not raise the next connection
 // until that callback returns, so an in-line SSE reply hid the permit from
@@ -2450,8 +2530,28 @@ void handle_connection(StreamSocket const& socket, uint64_t generation) {
             return;
         }
 
-        // Health probe (also the spike gate: curl http://<ip>:<port>/ -> 200).
-        if (req.method == "GET" && (req.path == "/" || req.path == "/health")) {
+        if (req.method == "GET" && (req.path == "/" || req.path == "/index.html" ||
+                                    req.path == "/favicon.svg" || req.path == "/developer-lab")) {
+            studio_serve_asset(socket, req.path);
+            return;
+        }
+        if (req.path == "/api/studio-models") {
+            studio_handle(socket,req,true);
+            return;
+        }
+        if (req.path == "/studio") {
+            studio_handle(socket, req);
+            return;
+        }
+        if (g_studio_busy.load() && req.method == "POST" &&
+            (req.path == "/api/pull" || req.path == "/api/chat" ||
+             req.path == "/api/generate" || req.path == "/api/embed" ||
+             req.path == "/api/embeddings" || req.path == "/v1/chat/completions" ||
+             req.path == "/v1/embeddings" || req.path == "/v1/images/generations")) {
+            write_response(socket, ::xllama::kApiBusyStatus, openai_error_json("studio job running"));
+            return;
+        }
+        if (req.method == "GET" && req.path == "/health") {
             write_response(socket, "200 OK",
                            ::xllama::health_json(package_version(),
                                                  ::xllama::build_api_capabilities(),
@@ -2617,7 +2717,7 @@ void handle_connection(StreamSocket const& socket, uint64_t generation) {
                 try {
                     json =
                         handle_chat_locked(fields, body, status, ticket, socket, stream, response,
-                                           native ? &*native : nullptr, reasoning.thinking);
+                                           native ? &*native : nullptr, reasoning);
                     // Native Ollama errors are {"error":"<text>"}.
                     if (native && status[0] != '2' && !json.empty())
                         json = ollama_error_json(error_text(json));
@@ -2736,7 +2836,19 @@ void handle_connection(StreamSocket const& socket, uint64_t generation) {
             const char* status = "200 OK";
             std::string json;
             try {
-                json = handle_images_locked(req.body, status);
+                JsonObject image_request=JsonObject::Parse(winrt::to_hstring(req.body));
+                auto model=st_str(image_request,L"model",winrt::to_hstring(::xllama::diffusion::kDiffusionModel).c_str());
+                auto manifest=::xllama::LoadModelManifest();
+                auto* entry=::xllama::FindManifestEntry(manifest,::xllama::utf8_to_wstring(model));
+                if (!entry||entry->kind!=L"diffusion") {
+                    status="400 Bad Request";json=openai_error_json("Unsupported image model");
+                } else {
+                    std::vector<std::wstring> files;
+                    for (auto const& f:entry->files) files.push_back(f.filename);
+                    if (!::xllama::IsModelProvisioned(entry->name,files)) {
+                        status="400 Bad Request";json=openai_error_json("Image model is not installed");
+                    } else json=handle_images_locked(req.body,status,nullptr,model);
+                }
             } catch (...) {
                 const ::xllama::ApiFailureReply failure = reply_for_current_exception(
                     "images", "malformed request body", "image generation failed");
@@ -2865,6 +2977,9 @@ void start_server(int requested_port) {
         }
         ::xllama::log_output("[xllama] api: listening on 0.0.0.0:" + std::to_string(port) +
                              " (OpenAI-compat /v1/chat/completions)\n");
+        #ifndef XLLAMA_STORE_SKU
+        lab_resume_on_start();
+        #endif
     } catch (winrt::hresult_error const& e) {
         char buf[256];
         snprintf(buf, sizeof(buf), "[xllama] api: listener bind failed 0x%08X\n",

@@ -303,6 +303,18 @@
       <DeploymentContent>true</DeploymentContent>
       <TargetPath>models\manifest.json</TargetPath>
     </None>
+    <None Include="studio\index.html" Condition="'$(XllamaStoreSku)' != 'true'">
+      <DeploymentContent>true</DeploymentContent>
+      <TargetPath>studio\index.html</TargetPath>
+    </None>
+    <None Include="studio\developer-lab.html" Condition="'$(XllamaStoreSku)' != 'true'">
+      <DeploymentContent>true</DeploymentContent>
+      <TargetPath>studio\developer-lab.html</TargetPath>
+    </None>
+    <None Include="studio\favicon.svg" Condition="'$(XllamaStoreSku)' != 'true'">
+      <DeploymentContent>true</DeploymentContent>
+      <TargetPath>studio\favicon.svg</TargetPath>
+    </None>
   </ItemGroup>
 
   <!-- Redistributed runtime licence texts. TargetPath puts them in
@@ -394,6 +406,7 @@
     <ClCompile Include="..\src\bridge\api_ollama.cpp" />
     <ClCompile Include="..\src\bridge\api_chat_wire.cpp" />
     <ClCompile Include="..\src\bridge\api_request_fields.cpp" />
+    <ClCompile Include="..\src\bridge\reasoning_budget.cpp" />
     <ClCompile Include="..\src\bridge\reasoning_control.cpp" />
     <ClCompile Include="..\src\bridge\thinking_split.cpp" />
     <ClCompile Include="..\src\bridge\tool_budget.cpp" />
@@ -424,6 +437,9 @@
     <ClCompile Include="App.cpp" />
     <!-- LAN API is Dev Mode only; omit from Store SKU link (docs/release-readiness.md). -->
     <ClCompile Include="api-server.cpp" Condition="'$(XllamaStoreSku)' != 'true'" />
+    <ClCompile Include="lab-js.cpp" Condition="'$(XllamaStoreSku)' != 'true'" />
+    <ClCompile Include="lab-js-engine.c" Condition="'$(XllamaStoreSku)' != 'true'" />
+    <ClCompile Include="..\vendor\duktape\duktape.c" Condition="'$(XllamaStoreSku)' != 'true'" />
     <ClCompile Include="chat-history.cpp" />
     <ClCompile Include="MainPage.cpp" />
     <ClCompile Include="mainpage-api.cpp" />

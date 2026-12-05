@@ -4,6 +4,7 @@
 #ifdef XLLAMA_UWP
 
     #include "mainpage-internal.h"
+    #include <winrt/Windows.UI.Xaml.Markup.h>
 
 namespace xllama {
 
@@ -61,7 +62,7 @@ void MainPageController::BuildUI() {
     m_modelText = TextBlock();
     m_modelText.FontSize(28);
     m_modelText.FontWeight(FontWeights::SemiBold());
-    m_modelText.Text(L"xllama");
+    m_modelText.Text(L"core 117");
 
     // 10-foot: 18pt at full or near-full opacity reads from the couch; the old
     // 14pt / 0.7 status line did not.
@@ -325,21 +326,20 @@ void MainPageController::BuildStudioUI() {
     brand.HorizontalAlignment(HorizontalAlignment::Center);
     brand.Margin(ThicknessHelper::FromLengths(0, 0, 0, 20));
 
-    Border logo;
-    logo.Width(56);
-    logo.Height(56);
-    logo.CornerRadius(winrt::Windows::UI::Xaml::CornerRadius{18, 18, 18, 18});
-    logo.Background(green);
-    logo.Margin(ThicknessHelper::FromLengths(0, 0, 15, 0));
-    auto mark = line(L"X", 36, SolidColorBrush({255, 255, 255, 255}));
-    mark.FontWeight(FontWeights::Bold());
-    mark.VerticalAlignment(VerticalAlignment::Center);
-    logo.Child(mark);
+    auto logo = winrt::Windows::UI::Xaml::Markup::XamlReader::Load(
+        LR"XAML(<Image xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+            Source="ms-appx:///Assets/Square150x150Logo.png" Width="54" Height="54"
+            Margin="0,0,12,0" VerticalAlignment="Center" Stretch="Uniform"/>)XAML").as<UIElement>();
     brand.Children().Append(logo);
-    auto title = line(L"xAI studio", 45, ink);
+    auto title = line(L"core", 45, SolidColorBrush({255, 17, 17, 17}));
     title.FontWeight(FontWeights::Bold());
     title.VerticalAlignment(VerticalAlignment::Center);
+    title.Margin(ThicknessHelper::FromLengths(0, 0, 8, 0));
     brand.Children().Append(title);
+    auto studio = line(L"117", 45, green);
+    studio.FontWeight(FontWeights::Bold());
+    studio.VerticalAlignment(VerticalAlignment::Center);
+    brand.Children().Append(studio);
     content.Children().Append(brand);
 
     m_studioStatus = line(L"Downloading models... (0%)", 20, green);
@@ -393,10 +393,16 @@ void MainPageController::BuildStudioUI() {
     screen.Children().Append(content);
 
     auto github = line(L"github.com/ChristopheCONIGLIO/xAIstudio", 13, muted);
-    github.HorizontalAlignment(HorizontalAlignment::Right);
+    github.HorizontalAlignment(HorizontalAlignment::Left);
     github.VerticalAlignment(VerticalAlignment::Bottom);
-    github.TextAlignment(TextAlignment::Right);
+    github.TextAlignment(TextAlignment::Left);
     screen.Children().Append(github);
+
+    auto credit = line(L"Powered by github.com/gianlucamazza/xllama", 13, muted);
+    credit.HorizontalAlignment(HorizontalAlignment::Right);
+    credit.VerticalAlignment(VerticalAlignment::Bottom);
+    credit.TextAlignment(TextAlignment::Right);
+    screen.Children().Append(credit);
     m_root.Content(screen);
 }
 
@@ -800,7 +806,7 @@ winrt::fire_and_forget MainPageController::ShowDisclaimerIfNeeded() {
     winrt::Windows::UI::Xaml::Controls::TextBlock body;
     body.TextWrapping(winrt::Windows::UI::Xaml::TextWrapping::Wrap);
     #ifndef XLLAMA_STORE_SKU
-    body.Text(L"xAI studio automatically downloads text and image models and starts "
+    body.Text(L"core 117 automatically downloads text and image models and starts "
               L"an unauthenticated API on your local network. Use only a trusted "
               L"network and do not forward its port to the internet. Inference "
               L"runs on this device. Generated outputs may be inaccurate or inappropriate. "
