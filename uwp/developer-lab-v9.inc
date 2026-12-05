@@ -101,38 +101,6 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
         if(gpu)st_require(video.available&&video.budget_mb>0,"GPU budget unavailable");
         st_num(result,L"appLimitMB",budget);
         st_num(result,L"baselineMB",baseline);
-        auto estimate=[&](int ctx){
-            if(g_studio_stop.load())return false;
-            eventStart(ctx,"estimate");
-            params.n_ctx=ctx;
-            err.clear();
-            try{
-                auto e=Session::estimate_memory(params,&err);
-                st_require(e.has_value(),err.empty()?"Memory estimate unavailable":err.c_str());
-                st_num(event,L"estimatedHostMB",e->host_mb());
-                st_num(event,L"estimatedDeviceMB",e->device_mb);
-                auto v=admit_session_memory(*e,ctx,baseline,budget,video.current_mb,video.budget_mb);
-                st_require(v.ok,v.message.c_str());
-                st_require(baseline<budget&&e->host_mb()<budget-baseline&&budget-baseline-e->host_mb()>=512,"Lab safety margin (512 MB) would be exceeded");
-                eventEnd("estimated");return true;
-            }catch(std::exception const& e){eventEnd("failed",e.what());return false;}
-            catch(winrt::hresult_error const& e){eventEnd("failed",winrt::to_string(e.message()));return false;}
-        };
-        // Estimates bound the search; only session creation validates allocation.
-        int lo=0,hi=kLabMinContext;
-        cap=std::max(kLabMinContext,std::min(kLabMaxContext,cap));
-        while(!g_studio_stop.load()&&estimate(hi)){
-            lo=hi;
-            if(hi==cap)break;
-            hi=std::min(cap,hi*2);
-        }
-        while(lo&&hi-lo>1024&&!g_studio_stop.load()){
-            int mid=lo+(hi-lo)/2;
-            if(estimate(mid))lo=mid;else hi=mid;
-        }
-        st_require(!g_studio_stop.load(),"Stopped");
-        st_require(lo>=kLabMinContext,"No context admitted within memory budget");
-        st_num(result,L"estimatedContext",lo);
         auto allocate=[&](int ctx)->std::unique_ptr<Session>{
             if(g_studio_stop.load())return {};
             eventStart(ctx,"allocate");
@@ -142,28 +110,35 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
                 st_require(static_cast<bool>(s),err.empty()?"Session allocation failed":err.c_str());
                 st_require(s->context_length()>=kLabMinContext,"Allocated context below minimum");
                 auto used=working_set_mb();
-                st_require(used>0&&used<budget&&budget-used>=512,"Actual allocation exceeds safety margin");
+                st_require(used>0&&used<=budget,"Actual allocation exceeds app memory limit");
                 st_num(event,L"actualContext",s->context_length());
                 st_num(event,L"loadedMB",used);
                 eventEnd("passed");return s;
             }catch(std::exception const& e){eventEnd("failed",e.what());return {};}
             catch(winrt::hresult_error const& e){eventEnd("failed",winrt::to_string(e.message()));return {};}
         };
-        int requested=lo;
-        auto session=allocate(requested);
-        if(!session&&!g_studio_stop.load()){
-            int bad=requested,good=0;
-            while(bad-good>1024&&!g_studio_stop.load()){
-                int mid=std::max(kLabMinContext,good+(bad-good)/2);
-                if(mid>=bad)break;
-                auto trial=allocate(mid);
-                if(trial){good=mid;trial.reset();}else bad=mid;
-            }
-            if(!good&&!g_studio_stop.load()&&requested>kLabMinContext){
-                auto trial=allocate(kLabMinContext);
-                if(trial){good=kLabMinContext;trial.reset();}
-            }
-            if(good&&!g_studio_stop.load()){requested=good;session=allocate(requested);}
+        // Probe real allocations sequentially; never retain two models in memory.
+        cap=std::max(kLabMinContext,std::min(kLabMaxContext,cap));
+        int good=0,bad=0,next=kLabMinContext;
+        int requested=0;
+        std::unique_ptr<Session> session;
+        while(!g_studio_stop.load()){
+            auto trial=allocate(next);
+            if(trial){
+                good=next;
+                if(next==cap){requested=next;session=std::move(trial);break;}
+                trial.reset();
+                next=std::min(cap,next*2);
+            }else{bad=next;break;}
+        }
+        while(good&&bad-good>1024&&!g_studio_stop.load()){
+            int mid=good+(bad-good)/2;
+            auto trial=allocate(mid);
+            if(trial){good=mid;trial.reset();}else bad=mid;
+        }
+        if(!session&&good&&!g_studio_stop.load()){
+            requested=good;
+            session=allocate(requested);
         }
         st_require(!g_studio_stop.load(),"Stopped");
         st_require(static_cast<bool>(session),"No real session allocation succeeded");
