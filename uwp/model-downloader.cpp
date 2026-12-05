@@ -43,8 +43,18 @@ namespace xllama {
 namespace {
 std::mutex download_status_mutex;
 ModelDownloader::DownloadStatus download_status;
+uint64_t download_generation=0;
 struct DownloadStatusGuard {
-    ~DownloadStatusGuard() { std::lock_guard<std::mutex> lock(download_status_mutex); download_status = {}; }
+    uint64_t generation=0;
+    DownloadStatusGuard(std::wstring model,uint64_t total) {
+        std::lock_guard<std::mutex> lock(download_status_mutex);
+        generation=++download_generation;
+        download_status={std::move(model),0,total};
+    }
+    ~DownloadStatusGuard() {
+        std::lock_guard<std::mutex> lock(download_status_mutex);
+        if(generation==download_generation)download_status={};
+    }
 };
 void report_download(uint64_t done, uint64_t total) {
     std::lock_guard<std::mutex> lock(download_status_mutex);
@@ -292,8 +302,7 @@ IAsyncAction ModelDownloader::DownloadAsync(std::wstring hf_repo_url, std::wstri
     for (auto const& f : files)
         total_bytes += f.approx_bytes;
 
-    DownloadStatusGuard status_guard;
-    { std::lock_guard<std::mutex> lock(download_status_mutex); download_status={std::filesystem::path(local_dir).filename().wstring(),0,total_bytes}; }
+    DownloadStatusGuard status_guard(std::filesystem::path(local_dir).filename().wstring(),total_bytes);
     co_await resume_background();
     try {
         HttpBaseProtocolFilter filter;
@@ -570,7 +579,7 @@ IAsyncAction ModelDownloader::DownloadAsync(std::wstring hf_repo_url, std::wstri
                         if (dispatcher)
                             co_await winrt::resume_foreground(dispatcher);
                         report_download(snap_done, snap_total);
-                on_progress(snap_done, snap_total);
+                        on_progress(snap_done, snap_total);
                         co_await resume_background();
                     }
                 }
