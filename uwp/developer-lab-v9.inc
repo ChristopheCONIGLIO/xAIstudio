@@ -155,7 +155,7 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
             if(!session)continue;
         }
         for(auto key:kLab9Fields){
-            if(std::wstring_view(key)!=L"context")st_set(result,key,"PENDING");
+            if(std::wstring(key)!=L"context")st_set(result,key,"PENDING");
         }
         result.Insert(L"tests",JsonObject());
         result.Insert(L"codingDetails",JsonArray());
@@ -166,6 +166,7 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
         st_num(result,L"workingContext",actual);
         st_num(result,L"ramMB",working_set_mb());
         std::string retryReason;
+        bool mcpContextLimited=false;
         auto classify=[&](std::string const& reason){
             std::string lower=reason;
             for(char& ch:lower)if(ch>='A'&&ch<='Z')ch=static_cast<char>(ch-'A'+'a');
@@ -229,7 +230,7 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
             GenerateParams q;
             q.prompt=fmt.render_prompt(system,{},user);
             q.stop_sequences=fmt.stop_sequences;
-            auto out=generate(std::move(q),limit,120);
+            auto out=[&](){try{return generate(std::move(q),limit,120);}catch(std::exception const& e){if(classify(e.what())=="CONTEXT LIMIT")mcpContextLimited=true;throw;}}();
             return st_split_thinking(fmt.postprocess_output(out.output_text)).answer;
         };
         eventStart(requested,"short-tests");
@@ -260,10 +261,10 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
         if(perf.ValueType()==JsonValueType::String&&st_str(tests.GetNamedObject(L"prefill"),L"status")!="CONTEXT LIMIT"){
             auto reason=st_str(tests.GetNamedObject(L"prefill"),L"error");
             if(reason.empty())reason="Performance metrics unavailable";
-            if(reason=="Generation returned no tokens"||reason=="Performance metrics unavailable")retryReason="Performance execution failure (resource retry): "+reason;
+            if(reason=="Generation returned no tokens"||reason=="Generation failed"||reason=="Performance metrics unavailable")retryReason="Performance execution failure (resource retry): "+reason;
             if(!retryReason.empty())throw std::runtime_error(retryReason);
         }
-        if(gpu&&!backendVerified)throw std::runtime_error("GPU execution could not be verified; see performance test");
+        if(gpu&&!backendVerified&&st_str(tests.GetNamedObject(L"prefill"),L"status")!="CONTEXT LIMIT")throw std::runtime_error("GPU execution could not be verified; see performance test");
         run(L"recall","recall",[&](JsonObject const& d){
             auto answer=ask("","Reference A is cobalt-729. A workshop stores tools, checks dimensions, and records the result. Reference B is amber-416. The archive is indexed by date. Return only A and B in that order.",64);
             st_set(d,L"answer",answer.substr(0,4096));
@@ -287,7 +288,7 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
             GenerateParams q;q.prompt=std::move(rendered.prompt);q.stop_sequences=std::move(rendered.stop_sequences);
             q.preserved_tokens=std::move(rendered.preserved_tokens);q.grammar=std::move(rendered.grammar);
             const int prediction=std::min(limit,actual-session->count_tokens(q.prompt)-4);
-            auto out=generate(std::move(q),limit,120);
+            auto out=[&](){try{return generate(std::move(q),limit,120);}catch(std::exception const& e){if(classify(e.what())=="CONTEXT LIMIT")mcpContextLimited=true;throw;}}();
             auto parsed=parse_tool_generation(session->resident_llama_model(),false,"",messages,tools,ToolChoice::Auto,"",out.output_text,out.hit_token_limit(prediction));
             st_require(!parsed.parser_threw&&parsed.calls.size()==1&&parsed.calls.front().complete,"No single complete native tool call");
             JsonObject call;st_set(call,L"name",parsed.calls.front().name);
@@ -303,9 +304,12 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
                 std::function<std::string(std::string const&,std::string const&,int)> fn=mode.rfind("native/",0)==0?
                     std::function<std::string(std::string const&,std::string const&,int)>(nativeAsk):
                     std::function<std::string(std::string const&,std::string const&,int)>(ask);
+                mcpContextLimited=false;
                 int score=lab_mcp(result,false,mode,fn);
                 if(!retryReason.empty())throw std::runtime_error(retryReason);
-                st_num(result,key,score);st_num(d,L"score",score);st_set(d,L"mode",mode);
+                st_num(d,L"score",score);st_set(d,L"mode",mode);
+                if(mcpContextLimited)throw std::runtime_error("CONTEXT LIMIT: one or more MCP responses exceeded context");
+                st_num(result,key,score);
                 if(score>=best){best=score;bestMode=mode;}
             });
         };
@@ -316,9 +320,12 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
             std::function<std::string(std::string const&,std::string const&,int)> fn=bestMode.rfind("native/",0)==0?
                 std::function<std::string(std::string const&,std::string const&,int)>(nativeAsk):
                 std::function<std::string(std::string const&,std::string const&,int)>(ask);
+            mcpContextLimited=false;
             int score=lab_mcp(result,true,bestMode,fn);
             if(!retryReason.empty())throw std::runtime_error(retryReason);
-            st_num(result,L"agents",score);st_num(d,L"score",score);st_set(d,L"mode",bestMode);
+            st_num(d,L"score",score);
+            if(mcpContextLimited)throw std::runtime_error("CONTEXT LIMIT: one or more AGENTS responses exceeded context");
+            st_num(result,L"agents",score);st_set(d,L"mode",bestMode);
         });
         run(L"coding","coding",[&](JsonObject const& d){
             const auto& suite=::core117::labjs::exercises();
@@ -363,7 +370,7 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
             if(retryReason.empty())throw;
             eventEnd("failed",retryReason);
             session.reset();
-            for(auto key:kLab9Fields)if(std::wstring_view(key)!=L"context")st_set(result,key,"PENDING");
+            for(auto key:kLab9Fields)if(std::wstring(key)!=L"context")st_set(result,key,"PENDING");
             result.Insert(L"tests",JsonObject());
             result.Insert(L"codingDetails",JsonArray());
             result.Insert(L"mcpModes",JsonArray());
