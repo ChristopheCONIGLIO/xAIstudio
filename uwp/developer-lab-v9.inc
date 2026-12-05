@@ -1,4 +1,4 @@
-// V9: allocation-only search, then bounded short tests on each actual backend.
+// V9: allocation search, then retry the entire suite on resource failures.
 constexpr const wchar_t* kLab9Fields[]={L"context",L"workingContext",L"ramMB",L"prefill",L"decode",L"recall",L"mcpSystem",L"mcpUser",L"mcpNative",L"agents",L"coding",L"durationSec"};
 
 JsonObject lab9_result(int gpu) {
@@ -146,65 +146,82 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
         st_num(result,L"context",allocated);
         st_num(result,L"allocatedRequest",requested);
         auto fmt=chat_format_for(filename,false);
-        std::string probeError;
-        bool usable=false;
-        while(!g_studio_stop.load()){
-            if(session){
-                eventStart(requested,"inference-probe");
-                try{
-                    GenerateParams q;
-                    q.prompt=fmt.render_prompt("",{},"Reply with the word Hello.");
-                    q.stop_sequences=fmt.stop_sequences;
-                    q.n_predict=8;
-                    q.temperature=0.1f;q.seed=42;q.stall_timeout_s=60;
-                    if(model_supports_reasoning_budget(filename))q.reasoning_budget=0;
-                    Lab9Deadline timer(90);q.abort_flag=&timer.abort;
-                    auto out=session->generate(q);
-                    st_require(!timer.timeout.load(),"TIMEOUT");
-                    st_require(!g_studio_stop.load(),"Stopped");
-                    st_require(out.success&&out.n_eval>0,"Inference probe generation failed");
-                    if(gpu)st_require(out.d3d12_decode&&out.d3d12_decode->dispatches>0,"GPU decode dispatches not observed");
-                    eventEnd("passed");usable=true;break;
-                }catch(winrt::hresult_error const& e){probeError=winrt::to_string(e.message());eventEnd("failed",probeError);}
-                catch(std::exception const& e){probeError=e.what();eventEnd("failed",probeError);}
-                catch(...){probeError="Unexpected inference probe failure";eventEnd("failed",probeError);}
-                session.reset();
-            }
-            if(requested<=kLabMinContext)break;
+        for(;;){
+        st_require(!g_studio_stop.load(),"Stopped");
+        if(!session){
+            if(requested<=kLabMinContext)throw std::runtime_error("Memory allocation failed at minimum context");
             requested=std::max(kLabMinContext,requested-1024);
             session=allocate(requested);
+            if(!session)continue;
         }
-        st_require(!g_studio_stop.load(),"Stopped");
-        if(!usable)throw std::runtime_error("No working inference context: "+probeError);
+        for(auto key:kLab9Fields){
+            if(std::wstring_view(key)!=L"context")st_set(result,key,"PENDING");
+        }
+        result.Insert(L"tests",JsonObject());
+        result.Insert(L"codingDetails",JsonArray());
+        result.Insert(L"mcpModes",JsonArray());
+        result.Insert(L"mcpAgentsModes",JsonArray());
+        backendVerified=!gpu;
         const int actual=session->context_length();
         st_num(result,L"workingContext",actual);
         st_num(result,L"ramMB",working_set_mb());
+        std::string retryReason;
+        auto classify=[&](std::string const& reason){
+            std::string lower=reason;
+            for(char& ch:lower)if(ch>='A'&&ch<='Z')ch=static_cast<char>(ch-'A'+'a');
+            if(lower.find("context limit")!=std::string::npos||lower.find("context window")!=std::string::npos||
+               lower.find("prompt too long")!=std::string::npos||lower.find("context size")!=std::string::npos||
+               lower.find("no kv slot")!=std::string::npos)return std::string("CONTEXT LIMIT");
+            if(lower.find("memory")!=std::string::npos||lower.find("bad_alloc")!=std::string::npos||
+               lower.find("allocation")!=std::string::npos||lower.find("0x8007000e")!=std::string::npos){
+                retryReason=reason;return std::string("MEMORY ERROR");
+            }
+            return reason=="TIMEOUT"?std::string("TIMEOUT"):std::string("KO");
+        };
+        try{
         auto tests=result.GetNamedObject(L"tests");
         auto run=[&](wchar_t const* key,const char* phase,auto fn){
             if(g_studio_stop.load())return;
+            if(!retryReason.empty())throw std::runtime_error(retryReason);
             JsonObject d;st_set(d,L"status","RUNNING");tests.Insert(key,d);
             st_set(result,key,"RUNNING");
             lab_phase(state,phase,filename);
             auto started=std::chrono::steady_clock::now();
             try{fn(d);st_set(d,L"status","OK");}
-            catch(winrt::hresult_error const& e){auto reason=winrt::to_string(e.message());st_set(d,L"error",reason);st_set(d,L"status",reason=="TIMEOUT"?"TIMEOUT":"KO");st_set(result,key,reason=="TIMEOUT"?"TIMEOUT":"KO");}
-            catch(std::exception const& e){auto reason=std::string(e.what());st_set(d,L"error",reason);st_set(d,L"status",reason=="TIMEOUT"?"TIMEOUT":"KO");st_set(result,key,reason=="TIMEOUT"?"TIMEOUT":"KO");}
+            catch(winrt::hresult_error const& e){auto reason=winrt::to_string(e.message());auto status=classify(reason);st_set(d,L"error",reason);st_set(d,L"status",status);st_set(result,key,status);}
+            catch(std::exception const& e){auto reason=std::string(e.what());auto status=classify(reason);st_set(d,L"error",reason);st_set(d,L"status",status);st_set(result,key,status);}
             catch(...){st_set(d,L"error","Unexpected test error");st_set(d,L"status","KO");st_set(result,key,"KO");}
             st_num(d,L"seconds",lab9_seconds(started));
             lab_save(state);
+            if(!retryReason.empty())throw std::runtime_error(retryReason);
         };
         auto generate=[&](GenerateParams q,int limit,int seconds){
             st_require(!g_studio_stop.load(),"Stopped");
+            if(!retryReason.empty())throw std::runtime_error(retryReason);
             auto n=session->count_tokens(q.prompt);
-            st_require(n>0&&n+16<actual,"Insufficient allocated context for test prompt");
+            st_require(n>0,"Prompt tokenization failed");
+            st_require(n+4<actual,"CONTEXT LIMIT: prompt exceeds available context");
             q.n_predict=std::min(limit,actual-n-4);
+            const bool contextCapped=q.n_predict<limit;
             q.temperature=0.1f;q.seed=42;q.stall_timeout_s=60;
             if(model_supports_reasoning_budget(filename))q.reasoning_budget=0;
             Lab9Deadline timer(seconds);q.abort_flag=&timer.abort;
             auto out=session->generate(q);
             st_require(!timer.timeout.load(),"TIMEOUT");
             st_require(!g_studio_stop.load(),"Stopped");
-            st_require(out.success&&out.n_eval>0,"Generation failed");
+            if(!out.success){
+                auto reason=out.error_msg.empty()?std::string("Generation failed"):out.error_msg;
+                if(out.termination==DecodeTermination::NoKvSlot){
+                    if(n+out.n_eval+4>=actual)throw std::runtime_error("CONTEXT LIMIT: "+reason);
+                    retryReason="KV memory unavailable before context limit: "+reason;
+                }else if(classify(reason)=="KO"&&
+                         (out.termination==DecodeTermination::BackendFailure||out.decode_rc<0)){
+                    retryReason="Backend execution failure (resource retry): "+reason;
+                }
+                throw std::runtime_error(retryReason.empty()?reason:retryReason);
+            }
+            if(contextCapped&&out.hit_token_limit(q.n_predict))throw std::runtime_error("CONTEXT LIMIT: response reached available context");
+            st_require(out.n_eval>0,"Generation returned no tokens");
             if(gpu)st_require(out.d3d12_decode&&out.d3d12_decode->dispatches>0,"GPU decode dispatches not observed");
             return out;
         };
@@ -238,9 +255,14 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
         auto perf=result.GetNamedValue(L"decode");
         if(perf.ValueType()==JsonValueType::String&&perf.GetString()==L"RUNNING"){
             auto d=tests.GetNamedObject(L"prefill");
-            st_set(result,L"decode",st_str(d,L"status")=="TIMEOUT"?"TIMEOUT":"KO");
+            st_set(result,L"decode",st_str(d,L"status")=="TIMEOUT"?"TIMEOUT":st_str(d,L"status")=="CONTEXT LIMIT"?"CONTEXT LIMIT":"KO");
         }
-        if(perf.ValueType()==JsonValueType::String)throw std::runtime_error("Performance generation failed; see performance test details");
+        if(perf.ValueType()==JsonValueType::String&&st_str(tests.GetNamedObject(L"prefill"),L"status")!="CONTEXT LIMIT"){
+            auto reason=st_str(tests.GetNamedObject(L"prefill"),L"error");
+            if(reason.empty())reason="Performance metrics unavailable";
+            if(reason=="Generation returned no tokens"||reason=="Performance metrics unavailable")retryReason="Performance execution failure (resource retry): "+reason;
+            if(!retryReason.empty())throw std::runtime_error(retryReason);
+        }
         if(gpu&&!backendVerified)throw std::runtime_error("GPU execution could not be verified; see performance test");
         run(L"recall","recall",[&](JsonObject const& d){
             auto answer=ask("","Reference A is cobalt-729. A workshop stores tools, checks dimensions, and records the result. Reference B is amber-416. The archive is indexed by date. Return only A and B in that order.",64);
@@ -282,6 +304,7 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
                     std::function<std::string(std::string const&,std::string const&,int)>(nativeAsk):
                     std::function<std::string(std::string const&,std::string const&,int)>(ask);
                 int score=lab_mcp(result,false,mode,fn);
+                if(!retryReason.empty())throw std::runtime_error(retryReason);
                 st_num(result,key,score);st_num(d,L"score",score);st_set(d,L"mode",mode);
                 if(score>=best){best=score;bestMode=mode;}
             });
@@ -294,6 +317,7 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
                 std::function<std::string(std::string const&,std::string const&,int)>(nativeAsk):
                 std::function<std::string(std::string const&,std::string const&,int)>(ask);
             int score=lab_mcp(result,true,bestMode,fn);
+            if(!retryReason.empty())throw std::runtime_error(retryReason);
             st_num(result,L"agents",score);st_num(d,L"score",score);st_set(d,L"mode",bestMode);
         });
         run(L"coding","coding",[&](JsonObject const& d){
@@ -323,16 +347,32 @@ void lab9_backend(JsonObject const& state,JsonObject const& row,JsonObject const
                     item.Insert(L"cases",cases);st_num(item,L"passedCases",good);st_num(item,L"totalCases",checks.size());
                     bool pass=good==static_cast<int>(checks.size())&&!checks.empty();
                     st_set(item,L"status",pass?"OK":"KO");if(pass)++passed;
-                }catch(winrt::hresult_error const& e){auto reason=winrt::to_string(e.message());st_set(item,L"error",reason);st_set(item,L"status",reason=="TIMEOUT"?"TIMEOUT":"KO");}
-                catch(std::exception const& e){auto reason=std::string(e.what());st_set(item,L"error",reason);st_set(item,L"status",reason=="TIMEOUT"?"TIMEOUT":"KO");}
+                }catch(winrt::hresult_error const& e){auto reason=winrt::to_string(e.message());st_set(item,L"error",reason);st_set(item,L"status",classify(reason));}
+                catch(std::exception const& e){auto reason=std::string(e.what());st_set(item,L"error",reason);st_set(item,L"status",classify(reason));}
                 catch(...){st_set(item,L"status","KO");st_set(item,L"error","Unexpected exercise error");}
                 st_num(item,L"seconds",lab9_seconds(start));st_num(d,L"passedSoFar",passed);
                 lab_save(state);
+                if(!retryReason.empty())throw std::runtime_error(retryReason);
             }
             if(!g_studio_stop.load())st_num(result,L"coding",passed);
             st_num(d,L"score",passed);st_num(d,L"total",suite.size());
         });
         eventEnd(g_studio_stop.load()?"stopped":"passed");
+        break;
+        }catch(...){
+            if(retryReason.empty())throw;
+            eventEnd("failed",retryReason);
+            session.reset();
+            for(auto key:kLab9Fields)if(std::wstring_view(key)!=L"context")st_set(result,key,"PENDING");
+            result.Insert(L"tests",JsonObject());
+            result.Insert(L"codingDetails",JsonArray());
+            result.Insert(L"mcpModes",JsonArray());
+            result.Insert(L"mcpAgentsModes",JsonArray());
+            if(requested<=kLabMinContext)throw std::runtime_error("Resource failure at minimum context: "+retryReason);
+            requested=std::max(kLabMinContext,requested-1024);
+            session=allocate(requested);
+        }
+        }
         if(g_studio_stop.load()){
             st_set(result,L"status","stopped");lab9_fill(result,"STOPPED");
         }else{
