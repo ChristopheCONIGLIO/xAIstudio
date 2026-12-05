@@ -32,5 +32,9 @@ int main(){
     if(noHost.size()!=1||!noHost[0].pass){std::cerr<<"Unexpected host binding\n";return 6;}
     auto bad=evaluate(one,"function solve(){return 2;}");
     if(bad.size()!=1||bad[0].pass)return 7;
+    auto regexLiteral=evaluate(one,"function solve(){return /a/.test('a')?1:0;}");
+    if(regexLiteral.size()!=1||regexLiteral[0].pass)return 8;
+    auto regexConstructor=evaluate(one,"function solve(){return new RegExp('a').test('a')?1:0;}");
+    if(regexConstructor.size()!=1||regexConstructor[0].pass)return 9;
     std::cout<<"10 repair fixtures, hidden cases, sandbox and timeout passed\n";
 }

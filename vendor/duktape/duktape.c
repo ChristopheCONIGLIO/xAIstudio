@@ -42688,6 +42688,33 @@ DUK_INTERNAL duk_ret_t duk_bi_regexp_prototype_shared_getter(duk_hthread *thr) {
 	return 1;
 }
 
+#else /* DUK_USE_REGEXP_SUPPORT */
+
+/* The pre-generated built-in table still references these entry points. */
+DUK_INTERNAL duk_ret_t duk_bi_regexp_constructor(duk_hthread *thr) {
+	return duk_error(thr, DUK_ERR_TYPE_ERROR, "Regular expressions disabled");
+}
+
+DUK_INTERNAL duk_ret_t duk_bi_regexp_prototype_exec(duk_hthread *thr) {
+	return duk_error(thr, DUK_ERR_TYPE_ERROR, "Regular expressions disabled");
+}
+
+DUK_INTERNAL duk_ret_t duk_bi_regexp_prototype_test(duk_hthread *thr) {
+	return duk_error(thr, DUK_ERR_TYPE_ERROR, "Regular expressions disabled");
+}
+
+DUK_INTERNAL duk_ret_t duk_bi_regexp_prototype_tostring(duk_hthread *thr) {
+	return duk_error(thr, DUK_ERR_TYPE_ERROR, "Regular expressions disabled");
+}
+
+DUK_INTERNAL duk_ret_t duk_bi_regexp_prototype_flags(duk_hthread *thr) {
+	return duk_error(thr, DUK_ERR_TYPE_ERROR, "Regular expressions disabled");
+}
+
+DUK_INTERNAL duk_ret_t duk_bi_regexp_prototype_shared_getter(duk_hthread *thr) {
+	return duk_error(thr, DUK_ERR_TYPE_ERROR, "Regular expressions disabled");
+}
+
 #endif /* DUK_USE_REGEXP_SUPPORT */
 /*
  *  String built-ins

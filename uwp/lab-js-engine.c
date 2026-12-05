@@ -8,7 +8,15 @@
 
 typedef union Block Block;
 union Block {
+#if defined(_MSC_VER)
+#if defined(_WIN64)
+    __declspec(align(16)) unsigned char align;
+#else
+    __declspec(align(8)) unsigned char align;
+#endif
+#else
     max_align_t align;
+#endif
     struct { size_t size; Block *prev, *next; } h;
 };
 typedef struct {
