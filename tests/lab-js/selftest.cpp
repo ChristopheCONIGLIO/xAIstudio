@@ -36,5 +36,9 @@ int main(){
     if(regexLiteral.size()!=1||regexLiteral[0].pass)return 8;
     auto regexConstructor=evaluate(one,"function solve(){return new RegExp('a').test('a')?1:0;}");
     if(regexConstructor.size()!=1||regexConstructor[0].pass)return 9;
+    auto stringSearch=evaluate(one,"function solve(){'a'.search('a');return 1;}");
+    if(stringSearch.size()!=1||stringSearch[0].pass)return 10;
+    auto stringMatch=evaluate(one,"function solve(){'a'.match('a');return 1;}");
+    if(stringMatch.size()!=1||stringMatch[0].pass)return 11;
     std::cout<<"10 repair fixtures, hidden cases, sandbox and timeout passed\n";
 }

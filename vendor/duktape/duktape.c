@@ -43970,6 +43970,10 @@ DUK_INTERNAL duk_ret_t duk_bi_string_prototype_search(duk_hthread *thr) {
 	DUK_ASSERT(duk_is_number(thr, -1));
 	return 1;
 }
+#else /* DUK_USE_REGEXP_SUPPORT */
+DUK_INTERNAL duk_ret_t duk_bi_string_prototype_search(duk_hthread *thr) {
+	return duk_error(thr, DUK_ERR_TYPE_ERROR, "Regular expressions disabled");
+}
 #endif /* DUK_USE_REGEXP_SUPPORT */
 
 #if defined(DUK_USE_REGEXP_SUPPORT)
@@ -44042,6 +44046,10 @@ DUK_INTERNAL duk_ret_t duk_bi_string_prototype_match(duk_hthread *thr) {
 	}
 
 	return 1; /* return 'res_arr' or 'null' */
+}
+#else /* DUK_USE_REGEXP_SUPPORT */
+DUK_INTERNAL duk_ret_t duk_bi_string_prototype_match(duk_hthread *thr) {
+	return duk_error(thr, DUK_ERR_TYPE_ERROR, "Regular expressions disabled");
 }
 #endif /* DUK_USE_REGEXP_SUPPORT */
 
