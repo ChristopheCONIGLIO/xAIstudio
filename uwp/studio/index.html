@@ -637,7 +637,7 @@ uiObserver.observe(document.body,{subtree:true,childList:true,characterData:true
 $('uiLanguageSelect').onchange=e=>uiSetLanguage(e.target.value);
 
 let models=[],history=[],running=false,connecting=false,controller=null,base='';
-let workerWorkflowJob=null,workerDownload=null;
+let workerWorkflowJob=null,workerDownload=null,workerDownloadRefresh=false;
 let workerConnected=false,chatJob=null,imageJob=null,workerTask='',workerModelKind='chat',workerModelName='',workerRate=null,workerPhase='',workerConsole='unknown';
 function setWorkerModel(kind,name=''){workerModelKind=kind==='image'?'image':'chat';workerModelName=name;updateWorker()}
 function workerState(connected,busy,checking){return {available:connected&&!busy&&!checking?1:0,total:1,state:checking?'connecting':!connected?'offline':busy?'busy':'ready'}}
@@ -1357,6 +1357,7 @@ function studioMetrics(job){
 async function studioApply(state,initial=false){
  const previous=studioJob,wasBusy=studioBusy,hadWorkerDownload=!!workerDownload;
  studioJob=state.job||null;studioBusy=!!state.busy;workerDownload=state.download||null;
+ if(hadWorkerDownload&&!workerDownload)workerDownloadRefresh=true;
  workerConsole=state.consoleFamily||workerConsole;workerRate=studioBusy&&Number.isFinite(studioJob?.tokensPerSecond)?studioJob.tokensPerSecond:null;workerPhase=studioBusy?studioJob?.phase||'':'';
  if(!workerConnected&&base)status('Xbox connectée','on');
  running=studioBusy;workflowRunning=studioActiveJob('workflow');workerWorkflowJob=workflowRunning?studioJob:null;pulling=studioActiveJob('pull')||studioActiveJob('audio')&&studioJob.phase==='download';imageRunning=studioActiveJob('image');
@@ -1411,7 +1412,7 @@ async function studioApply(state,initial=false){
    else catalogMessage('');selectedPullLabel='';
   }
  }
- wfUpdateBadges(workerWorkflowJob);updateWorker();if(initial||wasBusy!==studioBusy||previous?.id!==studioJob?.id){controls();renderSessionLists();if(!$('importPanel').hidden)renderCatalog()}else updateLive();if(!studioBusy&&!workerDownload&&Date.now()>studioNextConnect&&!connecting&&(!models.length||hadWorkerDownload)){studioNextConnect=Date.now()+5000;await oldConnect()}
+ wfUpdateBadges(workerWorkflowJob);updateWorker();if(initial||wasBusy!==studioBusy||previous?.id!==studioJob?.id){controls();renderSessionLists();if(!$('importPanel').hidden)renderCatalog()}else updateLive();if(!studioBusy&&!workerDownload&&Date.now()>studioNextConnect&&!connecting&&(!models.length||workerDownloadRefresh)){studioNextConnect=Date.now()+5000;workerDownloadRefresh=false;await oldConnect();await refreshCatalog(true)}
 }
 function studioPoll(){
  if(studioPollTask||studioSubmitting)return;
