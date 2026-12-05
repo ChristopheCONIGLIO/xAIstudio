@@ -6,7 +6,7 @@
 .result-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.result-toolbar h2{margin:0}.result-toolbar select{border:1px solid #d6d6d6;padding:6px 12px;border-radius:8px;background:#fff;color:#333;font:inherit}.mode-gpu{color:#107c10;font-weight:600}.mode-cpu{font-weight:600;color:#555}.exercise-grid{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 10px}.exercise-grid button{font-size:12px;padding:5px 8px}.exercise-grid .ok{border-color:#b8d7b8;background:#eff8ef}.exercise-grid .bad{border-color:#e6c1be;background:#fff5f5}td:first-child{position:sticky;left:0;background:#fff;z-index:1}th:first-child{position:sticky;left:0;background:#fff;z-index:2}th,td{white-space:nowrap}.detail-row td{white-space:normal;position:static}.legacy{color:#986a1a}
 </style></head><body><header><div class="brand">core <span>117</span> / Developer Lab</div><a href="/">← Back to studio</a></header><main><h1>Developer Lab</h1><p class="muted">Autonomous Xbox model compatibility testing</p>
 <section class="card"><div class="metrics"><div class="metric muted">Models<b id="count">—</b></div><div class="metric muted">Completed<b id="completed">—</b></div><div class="metric muted">Memory budget<b id="memory">—</b></div><div class="metric muted">Status<b id="state">—</b></div></div><progress id="progress" max="1" value="0"></progress><p id="phase" role="status">Connecting to Xbox…</p><div class="live"><div><span class="muted small">Current trial</span><p id="trial" style="margin:5px 0 0;font-weight:600">—</p><p id="trialCount" class="muted small" style="margin:5px 0 0">—</p></div><div><span class="muted small">Live memory</span><p id="liveMemory" style="margin:5px 0 0;font-weight:600">—</p><progress id="ramProgress" max="1" value="0"></progress></div></div><p class="muted small" id="refreshState">Waiting for connection</p><p id="error" role="alert"></p><div class="controls"><button id="start" class="primary" disabled>Start autonomous benchmark</button><button id="resume" hidden>Resume</button><button id="stop" disabled>Stop after safe checkpoint</button><button id="json" disabled>Export JSON</button><button id="csv" disabled>Export CSV</button><button id="md" disabled>Export Markdown</button><button id="previous" hidden>Export previous campaign</button></div><p id="notice" class="muted small">V9 · Allocation-only benchmark. CPU and GPU are tested independently; maximum context is actually allocated but not filled. Performance uses short identical prompts, recall is short, MCP is simulated, and ten JavaScript repair exercises are executed in a bounded local sandbox. A missing backend or unsupported test is KO with the reason in details. Existing installed models are retained; newly downloaded test models are removed after the model completes. Previous campaigns are exportable and not directly comparable.</p></section>
-<section class="card results"><div class="result-toolbar"><h2>Results · CPU / GPU</h2><label>Backend <select id="modeFilter"><option value="all">All</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select></label></div><div class="scroll"><table><thead><tr id="resultHeaders"></tr></thead><tbody id="rows"></tbody></table></div></section><section class="card"><h2>Recent activity</h2><ul class="activity" id="activity"></ul></section><p class="muted small">Allocated context is not a validated full-context inference. RAM is the sampled process working set. Prefill and decode rates use the same short task for both backends; GPU rates require observed GPU dispatches. MCP scores count correct proposals out of six; AGENTS.md uses the best available MCP mode. Code scores count exercises passing every hidden test out of ten. No real GitHub actions are executed.</p></main>
+<section class="card results"><div class="result-toolbar"><h2>Results · CPU / GPU</h2><label>Backend <select id="modeFilter"><option value="all">All</option><option value="cpu">CPU</option><option value="gpu">GPU</option></select></label></div><div class="scroll"><table><thead><tr id="resultHeaders"></tr></thead><tbody id="rows"></tbody></table></div></section><section class="card"><h2>Recent activity</h2><ul class="activity" id="activity"></ul></section><p class="muted small">Working context passes a short inference probe; neither context is validated at full length. RAM is the sampled process working set. Prefill and decode rates use the same short task for both backends; GPU rates require observed GPU dispatches. MCP scores count correct proposals out of six; AGENTS.md uses the best available MCP mode. Code scores count exercises passing every hidden test out of ten. No real GitHub actions are executed.</p></main>
 <script>
 const $=id=>document.getElementById(id);let snapshot=null,pending=false,tableKey='',sortColumn=0,sortDirection=1;const expanded=new Set();
 async function api(action){const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),15000);try{const r=await fetch('/studio',{method:'POST',headers:{'Content-Type':'application/json','X-Studio-Request':'1'},body:JSON.stringify({action}),cache:'no-store',credentials:'same-origin',redirect:'error',signal:controller.signal});const j=await r.json();if(!r.ok||!j.ok)throw Error(j.error||'Xbox API unavailable');return action==='labPrevious'?j.previous:j.data}finally{clearTimeout(timer)}}
@@ -32,9 +32,9 @@ const recent=allTrials.filter(t=>t.ended||t.started).sort((a,b)=>(b.ended||b.sta
 for(const t of recent){const li=document.createElement('li');li.textContent=(t.ended||t.started)+' · '+t.file+' · '+(t.requestedGpuLayers?'GPU':'CPU')+' '+t.requestedContext+' tokens · '+t.status+(t.error?' — '+t.error:'');activity.append(li)}
 if(!recent.length){const li=document.createElement('li');li.textContent='No trials recorded yet.';activity.append(li)}
 $('start').disabled=pending||s.xboxBusy||s.status==='running'||!!s.ownedDir;$('resume').hidden=!['running','paused','stopped'].includes(s.status)||active;$('resume').disabled=pending||s.xboxBusy;$('stop').disabled=pending||!active||s.stopRequested;for(const id of ['json','csv','md'])$(id).disabled=!models.length;
-$('notice').textContent=Number(s.version)===9?'V9 · Allocation only; no long-context stress tests. Each model has a CPU and GPU row. A KO includes the reason in Details. Installed models are retained; newly downloaded test models are cleaned up.':'Legacy campaign · Export the saved data or start a new V9 campaign; its measurements are not comparable with V9.';renderResults(models)}
-const columns=['Model / GGUF','Backend','Status','Allocated context','RAM MB','Prefill t/s','Decode t/s','Recall','MCP System /6','MCP User /6','MCP Native /6','AGENTS.md /6','Code /10','Duration s'];
-const keys=['context','ramMB','prefill','decode','recall','mcpSystem','mcpUser','mcpNative','agents','coding','durationSec'];
+$('notice').textContent=Number(s.version)===9?'V9 · Real allocation search, short inference probe with context fallback; no long-context stress tests. Each model has a CPU and GPU row. A KO includes the reason in Details. Installed models are retained; newly downloaded test models are cleaned up.':'Legacy campaign · Export the saved data or start a new V9 campaign; its measurements are not comparable with V9.';renderResults(models)}
+const columns=['Model / GGUF','Backend','Status','Allocated context','Working context','RAM MB','Prefill t/s','Decode t/s','Recall','MCP System /6','MCP User /6','MCP Native /6','AGENTS.md /6','Code /10','Duration s'];
+const keys=['context','workingContext','ramMB','prefill','decode','recall','mcpSystem','mcpUser','mcpNative','agents','coding','durationSec'];
 const labels={pending:'PENDING',running:'RUNNING',tested:'TESTED',failed:'KO',stopped:'STOPPED',interrupted:'INTERRUPTED'};
 let modeFilter='all';
 function oldBackend(m,mode){
@@ -54,9 +54,9 @@ function rowFor(m,mode){
 function allRows(models){return models.flatMap(m=>['cpu','gpu'].map(mode=>rowFor(m,mode)))}
 function fmt(v,i){
  if(typeof v!=='number')return String(v);
- if(i>=8&&i<=11)return v+'/6';
- if(i===12)return v+'/10';
- if(i===5||i===6||i===13)return v.toLocaleString('en-US',{maximumFractionDigits:1,minimumFractionDigits:1});
+ if(i>=9&&i<=12)return v+'/6';
+ if(i===13)return v+'/10';
+ if(i===6||i===7||i===14)return v.toLocaleString('en-US',{maximumFractionDigits:1,minimumFractionDigits:1});
  return Math.round(v).toLocaleString('en-US');
 }
 function detailFor(entry,open){
@@ -90,8 +90,8 @@ function renderResults(models){
       if(typeof value==='number')td.title=String(value);
       if(i===0){td.replaceChildren();const name=document.createElement('div');name.className='model-name';const label=document.createElement('span');label.textContent=m.file.replace(/\.gguf$/i,'');label.title=m.file;const btn=document.createElement('button');btn.className='more';btn.textContent='⋯';btn.title='Backend details';btn.setAttribute('aria-label','Details for '+m.file+' '+mode);btn.setAttribute('aria-expanded',String(open));btn.onclick=()=>{if(open)expanded.delete(id);else expanded.add(id);renderResults(snapshot.models||[])};name.append(label,btn);td.append(name)}
       if(i===1)td.className='mode-'+mode;
-      if(value==='KO'||value==='TIMEOUT'||value==='INTERRUPTED'||(i>=8&&i<=12&&typeof value==='number'&&value===0))td.classList.add('bad');
-      if(value==='OK'||value==='TESTED'||(i>=8&&i<=11&&value===6)||(i===12&&value===10))td.classList.add('ok');
+      if(value==='KO'||value==='TIMEOUT'||value==='INTERRUPTED'||(i>=9&&i<=13&&typeof value==='number'&&value===0))td.classList.add('bad');
+      if(value==='OK'||value==='TESTED'||(i>=9&&i<=12&&value===6)||(i===13&&value===10))td.classList.add('ok');
       if(String(value).startsWith('LEGACY'))td.classList.add('legacy');
       tr.append(td);
    });
@@ -115,7 +115,7 @@ $('md').onclick=()=>{
  const clean=x=>String(x).replace(/\|/g,'/').replace(/\r?\n/g,' ');
  const lines=['# Core 117 Developer Lab V'+snapshot.version,'','Campaign: '+snapshot.campaign,'Status: '+snapshot.status,'','| '+columns.join(' | ')+' |','| '+columns.map(()=> '---').join(' | ')+' |'];
  for(const r of allRows(snapshot.models||[]))lines.push('| '+r.values.map((v,i)=>clean(fmt(v,i))).join(' | ')+' |');
- lines.push('','Allocated context is not a full-context stress validation. Details and all unit tests are available in the JSON export.');
+ lines.push('','Working context passes a short inference probe, not a full-context stress validation. Details and all unit tests are available in the JSON export.');
  download(lines.join('\n'),'text/markdown','md');
 };
 refresh();setInterval(refresh,2000);
