@@ -30,6 +30,7 @@
 
     #include "inference-bridge.h"
     #include "model-downloader.h"
+    #include "studio-verified-models.h"
     #include "xllama/api_activity.h"
     #include "xllama/api_chat_wire.h"
     #include "xllama/api_connection.h"
@@ -880,7 +881,7 @@ CatalogueSessionPolicy catalogue_session_policy(const std::string& model) {
     static std::vector<::xllama::ManifestEntry> cache;
     const std::wstring wname = ::xllama::utf8_to_wstring(model);
     const ::xllama::ManifestEntry* entry = ::xllama::FindManifestEntry(cache, wname);
-    if (!entry) {
+    if (!entry || model.rfind("hf-", 0) == 0) {
         cache = ::xllama::LoadModelManifest();
         entry = ::xllama::FindManifestEntry(cache, wname);
     }
@@ -1667,7 +1668,7 @@ std::string models_json() {
         } else if (::xllama::model_uses_llama_backend(id)) {
             m.kind = "gguf";
         }
-        if (m.active && active_n_ctx > 0)
+        if (!entry && m.active && active_n_ctx > 0)
             m.n_ctx = active_n_ctx;
         m.embedding = ::xllama::role_is_embedding(m.role);
         const bool chat = ::xllama::role_is_chat(m.role);
