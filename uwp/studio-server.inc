@@ -1838,6 +1838,8 @@ JsonObject st_status_locked() {
     JsonObject out;
     st_set(out,L"consoleFamily",st_console_family());
     st_bool(out,L"busy",g_studio_busy.load());
+    auto download=::xllama::ModelDownloader::CurrentDownload();
+    if(!download.model.empty()){JsonObject d;st_set(d,L"model",::xllama::wstring_to_utf8(download.model));st_num(d,L"completed",static_cast<double>(download.completed));st_num(d,L"total",static_cast<double>(download.total));out.Insert(L"download",d);}
     st_bool(out,L"stopping",g_studio_busy.load()&&g_studio_stop.load());
     st_num(out,L"workflowRevision",static_cast<double>(g_studio_workflow_rev));
     st_num(out,L"sessionRevision",static_cast<double>(g_studio_session_rev));
@@ -1889,7 +1891,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
             st_require(token.size()>=20&&token.size()<=512&&std::regex_match(token,std::regex("[A-Za-z0-9_]+")),"Invalid GitHub personal access token");
             {
                 std::lock_guard<std::mutex> lock(g_studio_mutex);
-                st_require(!g_studio_busy.load(),"Xbox is busy. Stop the current task first.");
+                // Network-only GitHub connection does not require idle inference.
                 st_require(!g_studio_github_connecting,"GitHub connection already in progress");
                 g_studio_github_connecting=true;
             }
@@ -2017,7 +2019,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
                 st_require(!g_studio_busy.load(),"Studio is running");
                 st_remove_import(request);
             } else if (action=="start") {
-                st_require(!g_studio_busy.load()&&!g_studio_github_connecting,"Xbox is busy or checking GitHub connection");
+                st_require(!g_studio_busy.load(),"Xbox is busy");
                 auto kind=st_str(request,L"kind");
                 st_require(kind=="workflow"||kind=="chat"||kind=="image"||kind=="pull"||kind=="audio","Unknown job");
                 if (kind=="workflow"&&request.HasKey(L"data")) {
