@@ -7,4 +7,4 @@ xAI Studio runs a local AI server on Xbox in Developer Mode. The console hosts b
 - [Privacy](privacy.md)
 - [Security](../SECURITY.md)
 
-For developers: [Architecture](xai-studio-web-port.md), [contributing](../CONTRIBUTING.md), and [xllama engine references](upstream-reference.md).
+For developers: [Architecture](xai-studio-web-port.md), and [xllama engine references](upstream-reference.md).

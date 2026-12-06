@@ -1,6 +1,6 @@
-# Third-party notices — xAI studio
+# Third-party notices — xAI Studio
 
-xAI studio is built on xllama. This inherited attribution list covers engine and model components; verify the exact package contents for each xAI studio build.
+xAI Studio is built on xllama. This inherited attribution list covers engine and model components; verify the exact package contents for each xAI Studio build.
 It is **not** legal advice. Verify licence texts against the versions
 actually shipped in each release (`uwp/packages.config`, `vendor/*/SHA256SUMS`,
 submodule pin). Redistributed runtime licence texts also ship in the MSIX
