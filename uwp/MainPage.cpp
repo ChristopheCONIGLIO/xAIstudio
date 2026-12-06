@@ -298,13 +298,13 @@ void MainPageController::BuildUI() {
 #ifndef XLLAMA_STORE_SKU
 void MainPageController::BuildStudioUI() {
     using winrt::Windows::UI::Xaml::Media::SolidColorBrush;
-    const auto green = SolidColorBrush({255, 16, 124, 16});
-    const auto ink = SolidColorBrush({255, 24, 37, 26});
-    const auto muted = SolidColorBrush({255, 84, 105, 88});
-    const auto paper = SolidColorBrush({255, 241, 248, 240});
-    m_root.RequestedTheme(ElementTheme::Light);
-    m_root.Background(paper);
+    const auto green = SolidColorBrush({255, 112, 200, 75});
+    const auto white = SolidColorBrush({255, 255, 255, 255});
+    const auto muted = SolidColorBrush({255, 135, 135, 135});
+    m_root.RequestedTheme(ElementTheme::Dark);
+    m_root.Background(SolidColorBrush({255, 0, 0, 0}));
     Grid screen;
+    m_studioScreen = screen;
     screen.Margin(ThicknessHelper::FromLengths(48, 27, 48, 27));
     auto line = [&](const wchar_t* value, double size, SolidColorBrush const& color) {
         TextBlock block;
@@ -317,93 +317,78 @@ void MainPageController::BuildStudioUI() {
         return block;
     };
 
+    StackPanel brand;
+    brand.Orientation(Orientation::Horizontal);
+    brand.HorizontalAlignment(HorizontalAlignment::Center);
+    brand.VerticalAlignment(VerticalAlignment::Top);
+    auto title = line(L"xAI", 25, white);
+    title.FontWeight(FontWeights::SemiBold());
+    title.Margin(ThicknessHelper::FromLengths(0, 0, 6, 0));
+    brand.Children().Append(title);
+    auto studio = line(L"Studio", 25, green);
+    studio.FontWeight(FontWeights::SemiBold());
+    brand.Children().Append(studio);
+    screen.Children().Append(brand);
+
     StackPanel content;
     content.HorizontalAlignment(HorizontalAlignment::Center);
     content.VerticalAlignment(VerticalAlignment::Center);
     content.MaxWidth(840);
-    StackPanel brand;
-    brand.Orientation(Orientation::Horizontal);
-    brand.HorizontalAlignment(HorizontalAlignment::Center);
-    brand.Margin(ThicknessHelper::FromLengths(0, 0, 0, 20));
+    m_studioUrl = line(L"", 46, white);
+    m_studioUrl.FontWeight(FontWeights::SemiLight());
+    content.Children().Append(m_studioUrl);
+    m_studioInstruction = line(L"Open in your browser", 16, muted);
+    m_studioInstruction.Margin(ThicknessHelper::FromLengths(0, 12, 0, 0));
+    content.Children().Append(m_studioInstruction);
 
-    auto logo = winrt::Windows::UI::Xaml::Markup::XamlReader::Load(
-        LR"XAML(<Image xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-            Source="ms-appx:///Assets/Square150x150Logo.png" Width="54" Height="54"
-            Margin="0,0,12,0" VerticalAlignment="Center" Stretch="Uniform"/>)XAML").as<UIElement>();
-    brand.Children().Append(logo);
-    auto title = line(L"core", 45, SolidColorBrush({255, 17, 17, 17}));
-    title.FontWeight(FontWeights::Bold());
-    title.VerticalAlignment(VerticalAlignment::Center);
-    title.Margin(ThicknessHelper::FromLengths(0, 0, 8, 0));
-    brand.Children().Append(title);
-    auto studio = line(L"117", 45, green);
-    studio.FontWeight(FontWeights::Bold());
-    studio.VerticalAlignment(VerticalAlignment::Center);
-    brand.Children().Append(studio);
-    content.Children().Append(brand);
-
-    m_studioStatus = line(L"Downloading models... (0%)", 20, green);
-    m_studioStatus.FontWeight(FontWeights::SemiBold());
+    m_studioStatus = line(L"Starting...", 18, muted);
+    m_studioStatus.Margin(ThicknessHelper::FromLengths(0, 12, 0, 0));
     content.Children().Append(m_studioStatus);
-
     m_studioProgress = ProgressBar();
-    m_studioProgress.Width(280);
-    m_studioProgress.Height(6);
+    m_studioProgress.Width(240);
+    m_studioProgress.Height(4);
     m_studioProgress.Minimum(0);
     m_studioProgress.Maximum(100);
     m_studioProgress.Foreground(green);
     m_studioProgress.HorizontalAlignment(HorizontalAlignment::Center);
     m_studioProgress.Margin(ThicknessHelper::FromLengths(0, 10, 0, 0));
+    m_studioProgress.Visibility(Visibility::Collapsed);
     content.Children().Append(m_studioProgress);
-
-    auto instruction = line(L"To connect, go to this URL", 19, muted);
-    instruction.Margin(ThicknessHelper::FromLengths(0, 34, 0, 8));
-    content.Children().Append(instruction);
-    m_studioUrl = line(L"http://<console IP>:11434", 34, ink);
-    m_studioUrl.FontWeight(FontWeights::SemiBold());
-    content.Children().Append(m_studioUrl);
-
     m_studioDetail = line(L"", 15, muted);
     m_studioDetail.MaxWidth(680);
-    m_studioDetail.Margin(ThicknessHelper::FromLengths(0, 8, 0, 0));
     m_studioDetail.Visibility(Visibility::Collapsed);
     content.Children().Append(m_studioDetail);
 
-    StackPanel actions;
-    actions.Orientation(Orientation::Horizontal);
-    actions.HorizontalAlignment(HorizontalAlignment::Center);
-    actions.Margin(ThicknessHelper::FromLengths(0, 30, 0, 0));
     m_studioOptions = Button();
     m_studioOptions.Content(box_value(L"Options"));
-    m_studioOptions.FontSize(18);
-    m_studioOptions.MinWidth(150);
-    m_studioOptions.MinHeight(44);
-    m_studioOptions.Background(green);
-    m_studioOptions.Foreground(SolidColorBrush({255, 255, 255, 255}));
-    m_studioOptions.IsEnabled(false);
-    actions.Children().Append(m_studioOptions);
-
+    m_studioOptions.Visibility(Visibility::Collapsed);
+    content.Children().Append(m_studioOptions);
     m_studioRetry = Button();
     m_studioRetry.Content(box_value(L"Retry"));
-    m_studioRetry.MinHeight(44);
-    m_studioRetry.Margin(ThicknessHelper::FromLengths(12, 0, 0, 0));
+    m_studioRetry.HorizontalAlignment(HorizontalAlignment::Center);
+    m_studioRetry.Margin(ThicknessHelper::FromLengths(0, 12, 0, 0));
     m_studioRetry.Visibility(Visibility::Collapsed);
-    actions.Children().Append(m_studioRetry);
-    content.Children().Append(actions);
+    content.Children().Append(m_studioRetry);
     screen.Children().Append(content);
 
-    auto github = line(L"github.com/ChristopheCONIGLIO/xAIstudio", 13, muted);
+    auto github = line(L"github.com/ChristopheCONIGLIO/xAIstudio", 12, muted);
     github.HorizontalAlignment(HorizontalAlignment::Left);
     github.VerticalAlignment(VerticalAlignment::Bottom);
-    github.TextAlignment(TextAlignment::Left);
     screen.Children().Append(github);
-
-    auto credit = line(L"Powered by github.com/gianlucamazza/xllama", 13, muted);
+    auto credit = line(L"github.com/gianlucamazza/xllama", 12, muted);
     credit.HorizontalAlignment(HorizontalAlignment::Right);
     credit.VerticalAlignment(VerticalAlignment::Bottom);
-    credit.TextAlignment(TextAlignment::Right);
     screen.Children().Append(credit);
+    m_root.IsTabStop(true);
     m_root.Content(screen);
+}
+
+void MainPageController::WakeStudioScreen() {
+    m_studioLastInput = std::chrono::steady_clock::now();
+    if (m_studioBlank) {
+        m_studioBlank = false;
+        m_studioScreen.Opacity(1.0);
+    }
 }
 
 winrt::fire_and_forget MainPageController::PrepareStudioModels() {
@@ -497,7 +482,7 @@ winrt::fire_and_forget MainPageController::PrepareStudioModels() {
     RefreshStudioStatus();
     if (m_studioPrepared) {
         EnsureModelAsync();
-        m_studioOptions.Focus(FocusState::Programmatic);
+        m_root.Focus(FocusState::Programmatic);
     } else {
         m_studioRetry.Focus(FocusState::Programmatic);
     }
@@ -574,8 +559,13 @@ void MainPageController::Init() {
     nav.BackRequested(
         [self](IInspectable const&, winrt::Windows::UI::Core::BackRequestedEventArgs const& e) {
             e.Handled(true); // suppress the shell exit even if the page is gone
-            if (auto s = self.lock())
+            if (auto s = self.lock()) {
+                #ifndef XLLAMA_STORE_SKU
+                s->WakeStudioScreen();
+                #else
                 s->OnCancelClick(nullptr, RoutedEventArgs{});
+                #endif
+            }
         });
 
     // Gamepad keys: View = clear output, Y = jump to prompt
@@ -585,6 +575,14 @@ void MainPageController::Init() {
             if (!s)
                 return;
             using VK = winrt::Windows::System::VirtualKey;
+            #ifndef XLLAMA_STORE_SKU
+            const bool wasBlank = s->m_studioBlank;
+            s->WakeStudioScreen();
+            if (!wasBlank && e.Key() == VK::GamepadMenu)
+                s->ShowSettings();
+            e.Handled(true);
+            return;
+            #endif
             switch (e.Key()) {
             case VK::GamepadView:
                 s->m_outputBody.Blocks().Clear();
@@ -650,6 +648,7 @@ void MainPageController::Init() {
     ApplyDebugDashboard(m_debug_dashboard, /*persist_flag=*/false);
 
     #ifndef XLLAMA_STORE_SKU
+    m_root.Focus(FocusState::Programmatic);
     PrepareStudioModels();
     StartApiPanel();
     #else
