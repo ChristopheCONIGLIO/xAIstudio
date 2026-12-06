@@ -73,6 +73,12 @@ class MainPageController : public std::enable_shared_from_this<MainPageControlle
     void BuildStudioUI();
     winrt::fire_and_forget PrepareStudioModels();
     void RefreshStudioStatus();
+    void WakeStudioScreen();
+    winrt::Windows::UI::Xaml::Controls::Grid m_studioScreen{nullptr};
+    winrt::Windows::UI::Xaml::Controls::TextBlock m_studioInstruction{nullptr};
+    std::chrono::steady_clock::time_point m_studioLastInput = std::chrono::steady_clock::now();
+    bool m_studioBlank = false;
+    bool m_studioWasReady = false;
     winrt::Windows::UI::Xaml::Controls::TextBlock m_studioStatus{nullptr};
     winrt::Windows::UI::Xaml::Controls::TextBlock m_studioUrl{nullptr};
     winrt::Windows::UI::Xaml::Controls::TextBlock m_studioDetail{nullptr};
