@@ -62,7 +62,7 @@ void MainPageController::BuildUI() {
     m_modelText = TextBlock();
     m_modelText.FontSize(28);
     m_modelText.FontWeight(FontWeights::SemiBold());
-    m_modelText.Text(L"core 117");
+    m_modelText.Text(L"xAI Studio");
 
     // 10-foot: 18pt at full or near-full opacity reads from the couch; the old
     // 14pt / 0.7 status line did not.
@@ -806,7 +806,7 @@ winrt::fire_and_forget MainPageController::ShowDisclaimerIfNeeded() {
     winrt::Windows::UI::Xaml::Controls::TextBlock body;
     body.TextWrapping(winrt::Windows::UI::Xaml::TextWrapping::Wrap);
     #ifndef XLLAMA_STORE_SKU
-    body.Text(L"core 117 automatically downloads text and image models and starts "
+    body.Text(L"xAI Studio automatically downloads text and image models and starts "
               L"an unauthenticated API on your local network. Use only a trusted "
               L"network and do not forward its port to the internet. Inference "
               L"runs on this device. Generated outputs may be inaccurate or inappropriate. "
