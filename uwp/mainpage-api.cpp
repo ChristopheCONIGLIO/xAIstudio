@@ -84,17 +84,28 @@ void MainPageController::RefreshStudioStatus() {
     const auto server = ::xllama::api::server_status();
     const int port = server.port > 0 ? server.port :
         ::xllama::api::configured_api_port(::xllama::read_local_text("api-port.txt"));
-    m_studioUrl.Text(L"http://" +
-        (m_lan_ip.empty() ? std::wstring(L"<console IP>") : m_lan_ip) +
-        L":" + std::to_wstring(port));
+    m_studioUrl.Text(m_lan_ip.empty() ? std::wstring{} : m_lan_ip + L":" + std::to_wstring(port));
     const bool downloading = m_studioPreparing;
     const bool failed = !m_studioError.empty() ||
         (!downloading && server.state == ::xllama::api::ServerState::Error);
     const bool stopped = m_studioPrepared && server.state == ::xllama::api::ServerState::Stopped;
+    const bool ready = m_studioPrepared && !failed && !downloading &&
+        server.state == ::xllama::api::ServerState::Running && !m_lan_ip.empty();
+    m_studioUrl.Visibility(ready ? Visibility::Visible : Visibility::Collapsed);
+    m_studioInstruction.Visibility(ready ? Visibility::Visible : Visibility::Collapsed);
+    m_studioStatus.Visibility(ready ? Visibility::Collapsed : Visibility::Visible);
+    if (!ready || !m_studioWasReady)
+        WakeStudioScreen();
+    m_studioWasReady = ready;
+    if (ready && !m_studioBlank &&
+        std::chrono::steady_clock::now() - m_studioLastInput >= std::chrono::seconds(60)) {
+        m_studioBlank = true;
+        m_studioScreen.Opacity(0.0);
+    }
     m_studioProgress.Visibility(downloading ? Visibility::Visible : Visibility::Collapsed);
     m_studioProgress.Value(m_studioPercent);
-    m_studioStatus.Foreground(failed ? SolidColorBrush({255, 171, 45, 37}) :
-                                       SolidColorBrush({255, 16, 124, 16}));
+    m_studioStatus.Foreground(failed ? SolidColorBrush({255, 235, 110, 100}) :
+                                       SolidColorBrush({255, 135, 135, 135}));
     std::wstring detail;
     if (downloading) {
         m_studioStatus.Text(L"Downloading models... (" + std::to_wstring(m_studioPercent) + L"%)");
@@ -106,7 +117,7 @@ void MainPageController::RefreshStudioStatus() {
         detail = ::xllama::utf8_to_wstring(server.message);
     } else if (m_studioPrepared && server.state == ::xllama::api::ServerState::Running &&
                !m_lan_ip.empty()) {
-        m_studioStatus.Text(L"Ready");
+        m_studioStatus.Text(L"");
     } else {
         m_studioStatus.Text(stopped ? L"Server stopped" : L"Starting server...");
     }
