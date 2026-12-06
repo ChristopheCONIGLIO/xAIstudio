@@ -1,4 +1,4 @@
-# Contributing to xAI studio
+# Contributing to xAI Studio
 
 This project focuses on the Xbox-hosted AI workspace, its web UI and autonomous workflow execution.
 
@@ -10,4 +10,4 @@ Open an issue or pull request in [this repository](https://github.com/Christophe
 - Use the existing Unified UWP build and verify changes on console before claiming compatibility.
 - Engine patches and build infrastructure inherited from xllama have their own technical constraints; consult [upstream references](docs/upstream-reference.md).
 
-Do not report upstream benchmark results as xAI studio measurements.
+Do not report upstream benchmark results as xAI Studio measurements.
