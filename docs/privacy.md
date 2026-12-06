@@ -1,6 +1,6 @@
-# Privacy — xAI studio
+# Privacy — xAI Studio
 
-xAI studio is designed for local AI inference on an Xbox in Developer Mode. It is maintained by [ChristopheCONIGLIO](https://github.com/ChristopheCONIGLIO).
+xAI Studio is designed for local AI inference on an Xbox in Developer Mode. It is maintained by [ChristopheCONIGLIO](https://github.com/ChristopheCONIGLIO).
 
 ## Local data
 
@@ -16,4 +16,4 @@ The local HTTP server starts automatically. It does not authenticate users, and 
 
 Delete sessions and workflows in the interface. Clear the application's data or uninstall it to remove local files, including models and saved work. Generated output can be inaccurate or unsuitable; review it before use.
 
-Questions: [xAI studio repository](https://github.com/ChristopheCONIGLIO/xAIstudio).
+Questions: [xAI Studio repository](https://github.com/ChristopheCONIGLIO/xAIstudio).
