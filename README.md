@@ -59,6 +59,6 @@ The initial embedded studio was tested on Xbox Series X. The latest revisions st
 
 xAI Studio is maintained by [ChristopheCONIGLIO](https://github.com/ChristopheCONIGLIO), powered by the [xllama](https://github.com/gianlucamazza/xllama) inference engine created by Gianluca Mazza and its contributors. Original copyright and third-party notices are retained.
 
-[MIT license](LICENSE) · [Third-party notices](NOTICE) · [Privacy](docs/privacy.md) · [Security](SECURITY.md)
+[MIT license](LICENSE) · [Third-party notices](LICENSES/NOTICE) · [Privacy](docs/privacy.md) · [Security](SECURITY.md)
 
 Independent project. Not affiliated with or endorsed by Microsoft or Xbox.
