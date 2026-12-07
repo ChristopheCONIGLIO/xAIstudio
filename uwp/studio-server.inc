@@ -1872,6 +1872,7 @@ void st_send(StreamSocket const& socket,const char* status,const char* type,std:
     write_raw(socket,out);
 }
 void studio_serve_asset(StreamSocket const& socket,std::string const& path) {
+    if(path=="/developer-lab"){st_send(socket,"404 Not Found","text/plain; charset=utf-8","Not found");return;}
     auto installed=winrt::Windows::ApplicationModel::Package::Current().InstalledPath();
     auto icon=path=="/favicon.svg";
     auto full=winrt::to_string(installed)+ (icon?"\\studio\\favicon.svg":path=="/developer-lab"?"\\studio\\developer-lab.html":"\\studio\\index.html");
@@ -1982,7 +1983,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
             if (action=="status") out=remote?st_remote_pull_status_locked():st_status_locked();
             #ifndef XLLAMA_STORE_SKU
             else if(action=="labStatus"||action=="labStart"||action=="labResume"||action=="labStop"||action=="labPrevious"){
-                st_require(!remote,"Developer Lab requires the Xbox-hosted interface");
+                st_require(false,"Developer Lab is disabled");
                 if(action=="labPrevious"){
                     auto previous=st_read(kLabPreviousFile);
                     st_require(static_cast<bool>(previous),"No archived campaign");
