@@ -533,10 +533,14 @@ std::string st_optional_text(JsonObject const& obj,const wchar_t* key){
 void st_apply_reasoning_budget(JsonObject const& payload,JsonObject const& settings,std::string const& model,double fallback=-1){
     auto budget=settings.GetNamedNumber(L"reasoningBudget",fallback);
     st_require(std::isfinite(budget)&&budget>=-1&&budget<=32768&&std::floor(budget)==budget,"Invalid reasoning budget");
-    if(budget<0)return;
     auto descriptor=st_model(model);
     if(!descriptor)return;
     auto caps=descriptor.GetNamedObject(L"capabilities",JsonObject());
+    if(budget<0){
+        if(settings.HasKey(L"reasoningBudget")&&caps.GetNamedBoolean(L"reasoning_control",false))
+            st_set(payload,L"reasoning_effort","high");
+        return;
+    }
     if(budget==0&&caps.GetNamedBoolean(L"reasoning_control",false)){st_set(payload,L"reasoning_effort","none");return;}
     if(!caps.GetNamedBoolean(L"reasoning_budget",false)){
         if(budget>0&&caps.GetNamedBoolean(L"reasoning_control",false))st_set(payload,L"reasoning_effort","low");
@@ -571,7 +575,7 @@ JsonObject st_chat(JsonObject const& payload, bool progress) {
         st_require(typed.empty(),typed.c_str());
         auto context_error=check_context_override(fields);
         st_require(context_error.empty(),context_error.c_str());
-        const auto reasoning=::xllama::decide_reasoning(model,
+        const auto reasoning=::xllama::decide_reasoning(prompt_model_identity(model),
             ::xllama::read_reasoning_fields(body));
         st_require(reasoning.error.empty(),reasoning.error.c_str());
         std::string json;
