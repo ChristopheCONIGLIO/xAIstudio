@@ -6,13 +6,13 @@
 
 **Run AI locally on your Xbox.**
 
-Chat, generate images, build workflows and discover models from Hugging Face — all controlled from your browser.
+Chat, generate images, build workflows and discover Hugging Face models from your browser.
 
 [![Release](https://img.shields.io/github/v/release/ChristopheCONIGLIO/xAIstudio?label=release&color=107c10)](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/tag/v1.0.0) [![Downloads](https://img.shields.io/github/downloads/ChristopheCONIGLIO/xAIstudio/total?color=107c10)](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/download/v1.0.0/xAI-Studio-Xbox.zip) [![License](https://img.shields.io/badge/license-MIT-107c10)](LICENSE)
 
-**[Download v1.0.0 — 26.5 MB](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/download/v1.0.0/xAI-Studio-Xbox.zip)** · [Official website](https://christopheconiglio.github.io/xAIstudio/) · [Installation](docs/install-release.md) · [Release notes](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/tag/v1.0.0) · [User guide](docs/using-the-app.md)
+**[Download v1.0.0 (26.5 MB)](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/download/v1.0.0/xAI-Studio-Xbox.zip)** · [Official website](https://christopheconiglio.github.io/xAIstudio/) · [Installation](docs/install-release.md) · [Release notes](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/tag/v1.0.0) · [User guide](docs/using-the-app.md)
 
-Xbox Developer Mode · UWP Type: Game · Series X partially validated
+Xbox Developer Mode · UWP Type: Game · Tested on Series X
 
 <img src="docs/screenshots/09-xbox-setup.webp" alt="xAI Studio running on an Xbox Series X" width="720">
 
@@ -54,7 +54,7 @@ Additional tools include WAV transcription and text-to-speech. Model speed and c
 </tr>
 <tr>
 <td width="50%"><b>Visual workflows</b><br><a href="docs/screenshots/05-workflow-editor.webp"><img src="docs/screenshots/05-workflow-editor.webp" alt="Visual workflow editor with AI and GitHub nodes" width="100%"></a></td>
-<td width="50%"><b>Model Library — Hugging Face integration</b><br><a href="docs/screenshots/08-model-library.webp"><img src="docs/screenshots/08-model-library.webp" alt="Model library showing installed AI models on Xbox" width="100%"></a></td>
+<td width="50%"><b>Model Library (Hugging Face)</b><br><a href="docs/screenshots/08-model-library.webp"><img src="docs/screenshots/08-model-library.webp" alt="Model library showing installed AI models on Xbox" width="100%"></a></td>
 </tr>
 </table>
 
@@ -73,7 +73,7 @@ See the [illustrated user guide](docs/using-the-app.md) for all screenshots, inc
 
 [Detailed installation guide](docs/install-release.md) · [User guide](docs/using-the-app.md)
 
-Physical Xbox Series X screenshots supplied on 7 December 2026 show the browser interface, Qwen3.5 GPU chat, image generation, workflow execution and the installed model library. These screenshots are partial validation evidence, not a complete release acceptance test. Series S compatibility has not been independently established for this fork. See the [console validation checklist](docs/release-readiness.md).
+Version 1.0.0 was tested successfully on the maintainer's Xbox Series X on 7 December 2026. Earlier screenshots show GPU chat, image generation, workflow execution and model management. The full acceptance checklist is still open, and Series S compatibility has not been verified. See the [console validation checklist](docs/release-readiness.md).
 
 > The local HTTP server does not authenticate clients. Only use it on a trusted private network. Never expose the port to the internet.
 

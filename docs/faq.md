@@ -2,7 +2,7 @@
 
 ## Which Xbox consoles are supported?
 
-Xbox Series X has partial hardware validation from build #69. Series S is not yet independently verified. Xbox One and Microsoft Store installations are not supported targets for this release.
+Version 1.0.0 was tested successfully on Xbox Series X by the maintainer. Series S has not been independently verified. Xbox One and Microsoft Store installations are not supported targets for this release.
 
 ## Do I need Developer Mode?
 

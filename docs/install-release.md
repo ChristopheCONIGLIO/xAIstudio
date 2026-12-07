@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Xbox Series console in Developer Mode (Series X partially validated; Series S not independently validated).
+- Xbox Series console in Developer Mode (version 1.0.0 tested on Series X; Series S not independently verified).
 - Xbox developer account and access to Dev Home.
 - xAI Studio must be classified as **Game** (UWP Type) before running the starter models.
 - A computer or phone on the same trusted local network.
@@ -16,7 +16,7 @@ The Device Portal uses its own credentials and certificate. It is separate from 
 
 ## 2. Get the package
 
-**[Download v1.0.0 — xAI-Studio-Xbox.zip (26.5 MB)](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/download/v1.0.0/xAI-Studio-Xbox.zip)** · [SHA-256 checksum](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/download/v1.0.0/xAI-Studio-Xbox.zip.sha256) · [Release notes](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/tag/v1.0.0)
+**[Download v1.0.0 (26.5 MB)](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/download/v1.0.0/xAI-Studio-Xbox.zip)** · [SHA-256 checksum](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/download/v1.0.0/xAI-Studio-Xbox.zip.sha256) · [Release notes](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/tag/v1.0.0)
 
 Use only this repository's [Releases](https://github.com/ChristopheCONIGLIO/xAIstudio/releases) or its [UWP build artifacts](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/workflows/build-uwp.yml). If using CI, choose the successful **Unified** build for the desired commit. The current download is named `xAI-Studio-Xbox.zip`. Older build artifacts were named `xllama-appx`. Internal MSIX, executable and certificate filenames may retain `xllama`; the installed application is xAI Studio.
 

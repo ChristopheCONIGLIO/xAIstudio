@@ -1,4 +1,4 @@
-# Privacy — xAI Studio
+# xAI Studio privacy
 
 xAI Studio is designed for local AI inference on an Xbox in Developer Mode. It is maintained by [ChristopheCONIGLIO](https://github.com/ChristopheCONIGLIO).
 
