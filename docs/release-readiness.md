@@ -6,7 +6,9 @@ This is the release gate for the current xAI Studio Developer Mode package. It d
 
 - Build #63 (commit `a3ba18d`): GitHub Actions succeeded on 7 December 2026 (CET); the Unified package was generated. [Build](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/runs/47717130417).
 - Subsequent builds: check the exact commit and package before testing.
-- Physical Xbox testing of the current revision: **pending**.
+- Build #69 (commit `dad329a`): GitHub Actions succeeded on 7 December 2026. [Build](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/runs/47916721133).
+- Physical Xbox Series X observations supplied by the maintainer on 7 December 2026: console screen with browser address, browser workspace, Qwen3.5 4B GPU chat with Off and Limited selected, code generation, SD-Turbo image output, workflow editor and simulation, completed image workflow (10.0 s), installed model library containing the three starter models.
+- Physical Xbox testing: **partial evidence recorded**. Remaining acceptance checks, including audio, restart, autonomous execution with browser closed and Series S, are not established by these screenshots.
 - Series S: **not independently validated** for this fork.
 
 ## Record before testing
