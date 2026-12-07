@@ -478,6 +478,11 @@ void st_context_progress(int used,int limit){
     std::lock_guard<std::mutex> lock(g_studio_mutex);
     st_num(g_studio_job,L"contextTokens",used);st_num(g_studio_job,L"contextLimit",limit);
 }
+void st_context_overflow(bool overflow) {
+    std::lock_guard<std::mutex> lock(g_studio_mutex);
+    if(st_str(g_studio_job,L"kind")=="chat" && st_str(g_studio_job,L"phase")=="text")
+        st_bool(g_studio_job,L"contextOverflow",overflow);
+}
 void st_progress(std::string_view content,std::string_view reason) {
     std::lock_guard<std::mutex> lock(g_studio_mutex);
     if ((!content.empty()||!reason.empty())&&!g_studio_job.HasKey(L"firstMs"))
@@ -584,7 +589,8 @@ JsonObject st_chat(JsonObject const& payload, bool progress) {
                     response,nullptr,reasoning,&g_studio_stop,
                     progress ? std::function<void(std::string_view,std::string_view)>(st_progress)
                              : std::function<void(std::string_view,std::string_view)>{},
-                    std::function<void()>(st_token_progress),std::function<void(int,int)>(st_context_progress));
+                    std::function<void()>(st_token_progress),std::function<void(int,int)>(st_context_progress),
+                    st_context_overflow);
             }
             record_outcome(ticket,status,json);
         }

@@ -1191,7 +1191,8 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
                                std::atomic<bool>* studio_abort = nullptr,
                                std::function<void(std::string_view, std::string_view)> studio_progress = {},
                                std::function<void()> studio_token = {},
-                               std::function<void(int,int)> studio_context = {}) {
+                               std::function<void(int,int)> studio_context = {},
+                               std::function<void(bool)> studio_context_overflow = {}) {
     const bool thinking = reasoning.thinking;
     // A tool proposal is parsed here and executed by the client. This process
     // does not run tools. Plain chat (no schema, empty tools, tool_choice none)
@@ -1428,6 +1429,7 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
         const ::xllama::PromptFit fit = ::xllama::fit_prompt(
             fmt, system, history, final_user, policy_n_ctx, gp.n_predict,
             [session](const std::string& text) { return session->count_tokens(text); });
+        if (studio_context_overflow) studio_context_overflow(fit.dropped > 0 || (!fit.fits && fit.n_tokens >= 0));
         if (!fit.fits) {
             // Nothing older left to drop: the final user message alone does not fit.
             // That is the client's input, hence 400.
