@@ -6,7 +6,7 @@
 - Xbox developer account and access to Dev Home.
 - xAI Studio must be classified as **Game** (UWP Type) before running the starter models.
 - A computer or phone on the same trusted local network.
-- Internet access and sufficient console storage for the initial models.
+- Internet access and about 5.65 GB of starter-model download storage, plus temporary working space.
 
 ## 1. Prepare Developer Mode
 
@@ -15,6 +15,8 @@ Activate Microsoft's [Xbox Developer Mode](https://learn.microsoft.com/en-us/win
 The Device Portal uses its own credentials and certificate. It is separate from the xAI Studio web server.
 
 ## 2. Get the package
+
+**[Download v1.0.0 — xAI-Studio-Xbox.zip (26.5 MB)](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/download/v1.0.0/xAI-Studio-Xbox.zip)** · [SHA-256 checksum](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/download/v1.0.0/xAI-Studio-Xbox.zip.sha256) · [Release notes](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/tag/v1.0.0)
 
 Use only this repository's [Releases](https://github.com/ChristopheCONIGLIO/xAIstudio/releases) or its [UWP build artifacts](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/workflows/build-uwp.yml). If using CI, choose the successful **Unified** build for the desired commit. The current download is named `xAI-Studio-Xbox.zip`. Older build artifacts were named `xllama-appx`. Internal MSIX, executable and certificate filenames may retain `xllama`; the installed application is xAI Studio.
 
@@ -28,6 +30,8 @@ shasum -a 256 -c SHA256SUMS
 # Linux
 sha256sum -c SHA256SUMS
 ```
+
+On Windows, before extraction, compare the SHA-256 value from PowerShell's `Get-FileHash .\xAI-Studio-Xbox.zip -Algorithm SHA256` with the separately downloaded `xAI-Studio-Xbox.zip.sha256`. On macOS/Linux put both files together and run `shasum -a 256 -c xAI-Studio-Xbox.zip.sha256` or `sha256sum -c xAI-Studio-Xbox.zip.sha256`.
 
 All entries must report OK. Do not install an unverified or unexpected package.
 
@@ -57,7 +61,7 @@ Launch xAI Studio from Dev Home. On first launch it prepares Qwen3.5 4B Q4_K_M (
 
 When the console is ready, open the HTTP address shown on its screen, normally `http://<xbox-ip>:11434`.
 
-Leave xAI Studio active on Xbox while using it. You may close the web browser during an autonomous workflow and reconnect later.
+Leave xAI Studio active on Xbox while using it. Workflows are designed to keep running when the browser is closed, but unattended execution has not yet been fully validated.
 
 ## Troubleshooting
 

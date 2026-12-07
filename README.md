@@ -4,11 +4,15 @@
 
 # xAI Studio
 
-**Your AI. Your Xbox.**
+**Run AI locally on your Xbox.**
 
-Turn your Xbox into a local AI server. Control everything from your browser.
+Chat, generate images, build workflows and discover models from Hugging Face — all controlled from your browser.
 
-[Download](https://github.com/ChristopheCONIGLIO/xAIstudio/releases) · [Install](#installation) · [Features](#features) · [How it works](#how-it-works) · [User guide](docs/using-the-app.md)
+[![Release](https://img.shields.io/github/v/release/ChristopheCONIGLIO/xAIstudio?label=release&color=107c10)](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/tag/v1.0.0) [![Downloads](https://img.shields.io/github/downloads/ChristopheCONIGLIO/xAIstudio/total?color=107c10)](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/download/v1.0.0/xAI-Studio-Xbox.zip) [![License](https://img.shields.io/badge/license-MIT-107c10)](LICENSE)
+
+**[Download v1.0.0 — 26.5 MB](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/download/v1.0.0/xAI-Studio-Xbox.zip)** · [Official website](https://christopheconiglio.github.io/xAIstudio/) · [Installation](docs/install-release.md) · [Release notes](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/tag/v1.0.0) · [User guide](docs/using-the-app.md)
+
+Xbox Developer Mode · UWP Type: Game · Series X partially validated
 
 <img src="docs/screenshots/09-xbox-setup.webp" alt="xAI Studio running on an Xbox Series X" width="720">
 
@@ -28,7 +32,7 @@ flowchart LR
     X --> D["Local storage"]
 ```
 
-**No PC-side server. No cloud AI subscription.** Workflows continue on the console when you close your browser, as long as the Xbox application stays active. Internet access is needed for model downloads and optional online connectors.
+**No PC-side server. No cloud AI subscription.** Workflows are designed to run independently of the browser while the Xbox app stays active; unattended execution is not yet fully validated. Internet access is needed for model downloads and optional online connectors.
 
 ## Features
 
@@ -61,7 +65,7 @@ See the [illustrated user guide](docs/using-the-app.md) for all screenshots, inc
 **Requirements:** Xbox in Developer Mode, a device on the same trusted local network, and enough storage for the models.
 
 1. Enable [Xbox Developer Mode](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation).
-2. Download `xAI-Studio-Xbox.zip` from [Releases](https://github.com/ChristopheCONIGLIO/xAIstudio/releases). Development builds remain available from [Actions](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/workflows/build-uwp.yml).
+2. [Download xAI-Studio-Xbox.zip](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/download/v1.0.0/xAI-Studio-Xbox.zip) and extract it. See [release notes and SHA-256 checksum](https://github.com/ChristopheCONIGLIO/xAIstudio/releases/tag/v1.0.0).
 3. Enable Xbox Device Portal in Dev Home and install the MSIX with the supplied dependency and signing certificate as required.
 4. **Required: set UWP Type to Game** in Dev Home: highlight xAI Studio, open View details with the controller's View button, and change App to Game. App mode does not provide enough memory for the starter models.
 5. Launch xAI Studio and allow initial model setup to complete.
@@ -73,9 +77,13 @@ Physical Xbox Series X screenshots supplied on 7 December 2026 show the browser 
 
 > The local HTTP server does not authenticate clients. Only use it on a trusted private network. Never expose the port to the internet.
 
+## Frequently asked questions
+
+[Read the FAQ](docs/faq.md) for console compatibility, Developer Mode, model downloads, privacy, memory limits and pricing.
+
 ## Contact & feedback
 
-Questions, suggestions or bug reports? Contact [christophe.coniglio@gmail.com](mailto:christophe.coniglio@gmail.com) or open a [GitHub issue](https://github.com/ChristopheCONIGLIO/xAIstudio/issues). For suspected security vulnerabilities, please use email rather than posting details publicly.
+Questions, suggestions or bug reports? Contact [christophe.coniglio@gmail.com](mailto:christophe.coniglio@gmail.com). For suspected security vulnerabilities, please use email rather than posting details publicly.
 
 ## Credits & license
 

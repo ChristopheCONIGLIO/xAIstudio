@@ -42,7 +42,7 @@ Use speech recognition to transcribe a WAV file or text-to-speech to generate au
 
 ## Automate
 
-Create a workflow, connect the trigger and compatible nodes, configure their models and prompts, then switch to Simulation and run it. Active nodes and connections show progress. Use Runs to inspect output and execution details; a red indicator signals unread run results. Image outputs use the same interactive viewer. A physical Series X test screenshot recorded one completed image output in 10.0 seconds. The Xbox continues executing a workflow when the browser is closed, provided the application stays active. Jobs execute sequentially and do not automatically resume after a console restart.
+Create a workflow, connect the trigger and compatible nodes, configure their models and prompts, then switch to Simulation and run it. Active nodes and connections show progress. Use Runs to inspect output and execution details; a red indicator signals unread run results. Image outputs use the same interactive viewer. A physical Series X test screenshot recorded one completed image output in 10.0 seconds. Workflows are designed to keep executing when the browser is closed, provided the Xbox application stays active. Unattended execution has not been fully validated. Jobs execute sequentially and do not automatically resume after a console restart.
 
 ![Workflow editor with connected conversation, GitHub, speech and image nodes](screenshots/05-workflow-editor.webp)
 
@@ -60,7 +60,7 @@ Optional GitHub integration requires a dedicated repository and a narrowly scope
 
 ## Models and settings
 
-Open Settings → Model library. Installed lists models already on the console; Verified lists curated candidates and available benchmark context information; Explore searches Hugging Face. The installed model library screenshot shows Qwen3.5 4B (Q4_K_M · GPU), SD-Turbo (image · GPU fp16) and Whisper base (CPU · speech-to-text). Use Test for a short inference check, not a full benchmark.
+Open Settings → Model library. **Explore** searches Hugging Face directly: search for a GGUF model, choose a compatible file and download it onto the Xbox. Return to **Installed** to select or manage downloaded models. **Verified** shows curated model candidates and available test information. Not all GGUF models fit the console or support every feature. The installed model library screenshot shows Qwen3.5 4B (Q4_K_M · GPU), SD-Turbo (image · GPU fp16) and Whisper base (CPU · speech-to-text). Use Test for a short inference check, not a full benchmark.
 
 ![Installed model library with Qwen3.5, SD-Turbo and Whisper](screenshots/08-model-library.webp)
 
