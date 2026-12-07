@@ -4,6 +4,7 @@
 
 - Xbox Series console in Developer Mode (Series X partially validated; Series S not independently validated).
 - Xbox developer account and access to Dev Home.
+- xAI Studio must be classified as **Game** (UWP Type) before running the starter models.
 - A computer or phone on the same trusted local network.
 - Internet access and sufficient console storage for the initial models.
 
@@ -38,7 +39,19 @@ In Xbox Device Portal, open My games & apps, add the MSIX and supply the Visual 
 
 The original [Device Portal documentation](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/device-portal-xbox) explains the console's installation UI.
 
-## 4. Start xAI Studio
+## 4. Set UWP Type to Game (required)
+
+Before launching xAI Studio, configure its resource classification in Developer Mode. The default **App** classification can prevent the starter AI models from loading because of its lower memory allowance.
+
+1. In Dev Home, locate xAI Studio under Games and apps.
+2. Highlight xAI Studio and press the controller's **View** button (two overlapping squares).
+3. Select **View details**.
+4. Under **UWP Type** (also called App type), change **App** to **Game** and confirm.
+5. Return to Dev Home and launch xAI Studio. If it was already running, close and relaunch it. Check this setting again after reinstalling or updating.
+
+This is the resource classification of the installed UWP package, not the console's Retail Mode or the television's Game Mode. See [DirectX and UWP on Xbox](https://walbourn.github.io/directx-and-uwp-on-xbox-one/) for the Dev Home setting.
+
+## 5. Start xAI Studio
 
 Launch xAI Studio from Dev Home. On first launch it prepares Qwen3.5 4B Q4_K_M (GPU, 32,768-token starting context), SD-Turbo and Whisper base. The three models use about 5.65 GB of download storage, plus temporary working space. The console downloads them one at a time automatically; system voices handle speech synthesis. The browser displays the setup status and can retry a failed setup. Downloads require internet access; the local inference does not require a cloud AI account.
 
@@ -51,7 +64,7 @@ Leave xAI Studio active on Xbox while using it. You may close the web browser du
 - Cannot connect: verify the address and port, the console app is active, and both devices are on the same trusted LAN.
 - Package refused: verify the MSIX, framework dependency and matching signing certificate.
 - Initial model download fails: check internet access and free storage; use Retry on the Xbox.
-- Model fails to load: try a smaller compatible model or inspect console logs and model settings.
+- Model fails to load: first verify UWP Type is **Game** in Dev Home, then try a smaller compatible model or inspect console logs and model settings.
 
 The default HTTP service has no authentication. Do not forward the port to the internet.
 

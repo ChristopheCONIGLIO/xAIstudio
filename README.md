@@ -63,8 +63,9 @@ See the [illustrated user guide](docs/using-the-app.md) for all screenshots, inc
 1. Enable [Xbox Developer Mode](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation).
 2. Download `xAI-Studio-Xbox.zip` from [Releases](https://github.com/ChristopheCONIGLIO/xAIstudio/releases). Development builds remain available from [Actions](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/workflows/build-uwp.yml).
 3. Enable Xbox Device Portal in Dev Home and install the MSIX with the supplied dependency and signing certificate as required.
-4. Launch xAI Studio and allow initial model setup to complete.
-5. Open the address displayed on the television in your browser, for example `http://192.168.1.21:11434`.
+4. **Required: set UWP Type to Game** in Dev Home: highlight xAI Studio, open View details with the controller's View button, and change App to Game. App mode does not provide enough memory for the starter models.
+5. Launch xAI Studio and allow initial model setup to complete.
+6. Open the address displayed on the television in your browser, for example `http://192.168.1.21:11434`.
 
 [Detailed installation guide](docs/install-release.md) · [User guide](docs/using-the-app.md)
 

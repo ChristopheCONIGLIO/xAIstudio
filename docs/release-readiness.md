@@ -23,6 +23,7 @@ Record the build/run ID, commit, installed MSIX version, console model, app desi
 | Package download | Correct archive name; MSIX, required dependency and certificate are present | Pending |
 | Fresh install (separate test environment only) | Signed package installs and launches | Pending |
 | In-place update | Existing models, chats and workflows are retained | Pending |
+| UWP classification | Set UWP Type to Game in Dev Home before launching; verify again after updates | Required; verify on each installation |
 | TV screen | Black background, consistent icon/splash, URL shown, no clipped text | Pending |
 | Browser | Workspace loads on desktop and phone; reconnect after closing tab | Pending |
 | First launch | Qwen3.5 4B, SD-Turbo and Whisper download automatically; browser shows progress and opens when ready | Pending |
