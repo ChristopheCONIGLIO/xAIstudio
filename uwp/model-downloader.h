@@ -7,6 +7,8 @@
 
     #include "pch.h"
 
+    #include <atomic>
+    #include <mutex>
     #include <functional>
     #include <string>
     #include <vector>
@@ -18,6 +20,27 @@
     #include "xllama/session.h"
 
 namespace xllama {
+
+#ifndef XLLAMA_STORE_SKU
+inline constexpr wchar_t kStudioDefaultChat[] = L"hf-00fe7986ff5f6b463e62455821146049";
+inline constexpr wchar_t kStudioDefaultImage[] = L"sd-turbo-fp16";
+inline constexpr wchar_t kStudioDefaultAudio[] = L"whisper-base-cpu-fp32";
+struct StudioSetupState {
+    std::wstring phase = L"starting", model, error;
+    int percent = 0, index = 0;
+};
+inline std::mutex studio_setup_mutex;
+inline StudioSetupState studio_setup_state;
+inline std::atomic<bool> studio_setup_retry{false};
+inline StudioSetupState StudioSetupSnapshot() {
+    std::lock_guard<std::mutex> lock(studio_setup_mutex);
+    return studio_setup_state;
+}
+inline void StudioSetupUpdate(StudioSetupState state) {
+    std::lock_guard<std::mutex> lock(studio_setup_mutex);
+    studio_setup_state = std::move(state);
+}
+#endif
 
 // Async download of a catalogue model to ApplicationData LocalFolder. When a
 // dispatcher is supplied, callbacks run on the UI thread; with nullptr, they

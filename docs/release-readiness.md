@@ -22,6 +22,9 @@ Record the build/run ID, commit, installed MSIX version, console model, app desi
 | In-place update | Existing models, chats and workflows are retained | Pending |
 | TV screen | Black background, consistent icon/splash, URL shown, no clipped text | Pending |
 | Browser | Workspace loads on desktop and phone; reconnect after closing tab | Pending |
+| First launch | Qwen3.5 4B, SD-Turbo and Whisper download automatically; browser shows progress and opens when ready | Pending |
+| Setup recovery | Interrupt connection, reconnect browser, retry failed setup; retain verified files | Pending |
+| Manual recovery | Interrupt manual import, retry registered model; confirm only fully installed models are offered | Pending |
 | Model library | List installed models; search, download and delete a disposable test model | Pending |
 | Chat CPU | Known compatible model returns a valid streamed answer | Pending |
 | Chat GPU | Supported model responds or clearly reports unsupported GPU | Pending |

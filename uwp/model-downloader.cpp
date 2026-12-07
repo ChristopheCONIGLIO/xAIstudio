@@ -449,8 +449,12 @@ IAsyncAction ModelDownloader::DownloadAsync(std::wstring hf_repo_url, std::wstri
                 // failure and await/report after the try/catch.
                 bool net_failed = false;
                 try {
-                    resp = co_await client.SendRequestAsync(
-                        req, HttpCompletionOption::ResponseHeadersRead);
+                    auto pending = client.SendRequestAsync(req, HttpCompletionOption::ResponseHeadersRead);
+                    if (pending.wait_for(std::chrono::seconds(60)) != winrt::Windows::Foundation::AsyncStatus::Completed) {
+                        pending.Cancel();
+                        throw std::runtime_error("HTTP response timeout");
+                    }
+                    resp = pending.get();
                 } catch (...) {
                     last_err = L"Network error downloading " + f.filename;
                     net_failed = true;
@@ -537,8 +541,12 @@ IAsyncAction ModelDownloader::DownloadAsync(std::wstring hf_repo_url, std::wstri
                 for (;;) {
                     IBuffer read_buf{nullptr};
                     try {
-                        read_buf = co_await content_stream.ReadAsync(buf, kBufSize,
-                                                                     InputStreamOptions::Partial);
+                        auto pending = content_stream.ReadAsync(buf, kBufSize, InputStreamOptions::Partial);
+                        if (pending.wait_for(std::chrono::seconds(60)) != winrt::Windows::Foundation::AsyncStatus::Completed) {
+                            pending.Cancel();
+                            throw std::runtime_error("Download stalled");
+                        }
+                        read_buf = pending.get();
                     } catch (...) {
                         last_err = L"Read error on " + f.filename;
                         read_failed = true;
@@ -615,8 +623,11 @@ IAsyncAction ModelDownloader::DownloadAsync(std::wstring hf_repo_url, std::wstri
 
                 if (exact_size && bytes_done-bytes_before!=f.approx_bytes) {
                     try { co_await out_file.DeleteAsync(); } catch (...) {}
+                    bytes_done = bytes_before;
+                    last_err = L"Download size does not match verified metadata";
+                    if (attempt < kMaxAttempts) continue;
                     if (dispatcher) co_await winrt::resume_foreground(dispatcher);
-                    done(false,L"Download size does not match Hugging Face metadata");
+                    done(false,last_err);
                     co_return;
                 }
                 // Verify the complete staged file before replacing a usable target.
@@ -628,6 +639,8 @@ IAsyncAction ModelDownloader::DownloadAsync(std::wstring hf_repo_url, std::wstri
                         co_await out_file.DeleteAsync();
                     } catch (...) {
                     }
+                    bytes_done = bytes_before;
+                    if (attempt < kMaxAttempts) continue;
                     if (dispatcher)
                         co_await winrt::resume_foreground(dispatcher);
                     done(false, last_err);
@@ -932,8 +945,10 @@ bool IsModelProvisioned(std::wstring const& model_name,
         return false;
     if (expected_files.empty() && ModelDownloader::IsComplete(local_dir))
         return true;
-    if (dir_provisioned(std::filesystem::path(local_dir), expected_files))
-        return true;
+    if (dir_provisioned(std::filesystem::path(local_dir), expected_files)) {
+        if (model_name.rfind(L"hf-", 0) != 0 || ModelDownloader::IsComplete(local_dir))
+            return true;
+    }
 
     try {
         auto pkg = winrt::Windows::ApplicationModel::Package::Current();
@@ -1069,6 +1084,7 @@ std::vector<ManifestEntry> LoadModelManifest(ManifestTrust* trust, bool include_
                 continue;
             for (const auto& f : e.files) {
                 if (f.filename == m.file) {
+                    if (e.name == kStudioDefaultChat) break;
                     e.n_ctx = m.context();
                     e.gpu_layers = m.layers();
                     break;

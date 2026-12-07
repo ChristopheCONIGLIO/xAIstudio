@@ -15,7 +15,9 @@ namespace xllama {
 // bench/configs/settings-modern.json leaves the model unset, so it lands here
 // too (docs/recommended-config.md).
 std::wstring DefaultChatModelId() {
-    #if defined(XLLAMA_USE_LLAMA)
+    #if defined(XLLAMA_USE_LLAMA) && !defined(XLLAMA_STORE_SKU)
+    return kStudioDefaultChat;
+    #elif defined(XLLAMA_USE_LLAMA)
     return L"lfm25-350m";
     #else
     return L"smollm2-360m-cpu-int4";
@@ -402,69 +404,67 @@ winrt::fire_and_forget MainPageController::PrepareStudioModels() {
     m_studioOptions.IsEnabled(false);
     auto dispatcher = m_root.Dispatcher();
     RefreshStudioStatus();
-    const auto chat = m_model_filename.empty() ? DefaultChatModelId() : m_model_filename;
+    StudioSetupUpdate({L"starting", L"", L"", 0, 0});
     std::wstring error;
+    int index = 0;
+    int percent = 0;
+    std::wstring current;
     try {
         co_await winrt::resume_background();
-        const auto catalogue = ::xllama::LoadModelManifest();
+        const auto catalogue = ::xllama::LoadModelManifest(nullptr, false);
         const auto local = ApplicationData::Current().LocalFolder();
         const std::wstring root = std::wstring(local.Path().c_str()) + L"\\models\\";
-        const std::wstring image = ::xllama::utf8_to_wstring(::xllama::diffusion::kDiffusionModel);
-        struct Job {
-            std::wstring id;
-            const ::xllama::ManifestEntry* entry;
-            uint64_t bytes;
-        };
+        struct Job { const ::xllama::ManifestEntry* entry; uint64_t bytes; };
         std::vector<Job> jobs;
         uint64_t total = 0;
-        for (const auto& id : std::vector<std::wstring>{chat, image}) {
+        for (const auto* id : {kStudioDefaultChat, kStudioDefaultImage, kStudioDefaultAudio}) {
             const auto* entry = ::xllama::FindManifestEntry(catalogue, id);
+            if (!entry || entry->files.empty() || entry->hf_base_url.empty())
+                throw std::runtime_error("Starter model missing from catalogue");
             uint64_t bytes = 0;
-            if (entry)
-                for (const auto& f : entry->files)
-                    bytes += f.approx_bytes;
-            jobs.push_back({id, entry, bytes});
+            for (const auto& f : entry->files) bytes += f.approx_bytes;
+            jobs.push_back({entry, bytes});
             total += bytes;
         }
-
         uint64_t completed = 0;
         for (const auto& job : jobs) {
-            co_await winrt::resume_background();
-            const auto dir = root + job.id;
+            ++index;
+            current = job.entry->name;
+            const auto dir = root + current;
+            StudioSetupUpdate({L"checking", current, L"", percent, index});
             std::vector<std::wstring> expected;
-            if (job.entry)
-                for (const auto& f : job.entry->files)
-                    expected.push_back(f.filename);
-            const bool available = ::xllama::IsModelProvisioned(job.id, expected);
-            const bool complete = ModelDownloader::IsComplete(dir);
-            if (!available || (job.entry && !complete)) {
-                if (!job.entry || job.entry->hf_base_url.empty() || job.entry->files.empty()) {
-                    error = L"Model unavailable: " + job.id;
-                    break;
+            for (const auto& f : job.entry->files) expected.push_back(f.filename);
+            bool valid = ModelDownloader::IsComplete(dir) &&
+                ::xllama::IsModelProvisioned(current, expected);
+            if (valid) {
+                for (const auto& f : job.entry->files) {
+                    std::error_code ec;
+                    const auto size = std::filesystem::file_size(std::filesystem::path(dir) / f.filename, ec);
+                    if (ec || size != f.approx_bytes) { valid = false; break; }
                 }
-                auto ok = std::make_shared<bool>(false);
-                auto reason = std::make_shared<std::wstring>();
+            }
+            if (!valid) {
+                StudioSetupUpdate({L"downloading", current, L"", percent, index});
+                bool ok = false;
+                std::wstring reason;
                 co_await ModelDownloader::DownloadAsync(
-                    job.entry->hf_base_url, dir, job.entry->files, dispatcher,
-                    [self, completed, total, bytes = job.bytes](uint64_t done, uint64_t) {
-                        if (total)
-                            self->m_studioPercent = static_cast<int>(
-                                (completed + std::min(done, bytes)) * 100 / total);
-                        self->RefreshStudioStatus();
+                    job.entry->hf_base_url, dir, job.entry->files, nullptr,
+                    [completed, total, bytes = job.bytes, current, index](uint64_t done, uint64_t) {
+                        auto value = total ? static_cast<int>((completed + std::min(done, bytes)) * 100 / total) : 0;
+                        StudioSetupUpdate({L"downloading", current, L"", std::min(value, 99), index});
                     },
-                    [ok, reason](bool success, std::wstring message) {
-                        *ok = success;
-                        *reason = std::move(message);
-                    });
-                if (!*ok) {
-                    error = job.id + L": " + *reason;
+                    [&](bool success, std::wstring message) {
+                        ok = success;
+                        reason = std::move(message);
+                    }, {}, true);
+                if (!ok) {
+                    error = current + L": " + reason;
                     break;
                 }
             }
             completed += job.bytes;
-            co_await winrt::resume_foreground(dispatcher);
-            m_studioPercent = total ? static_cast<int>(completed * 100 / total) : 100;
-            RefreshStudioStatus();
+            percent = total ? static_cast<int>(completed * 100 / total) : 100;
+            StudioSetupUpdate({L"checking", current, L"", std::min(percent, 99), index});
         }
     } catch (winrt::hresult_error const& e) {
         error = std::wstring(e.message().c_str());
@@ -478,10 +478,14 @@ winrt::fire_and_forget MainPageController::PrepareStudioModels() {
     m_studioPreparing = false;
     m_studioError = std::move(error);
     m_studioPrepared = m_studioError.empty();
+    StudioSetupUpdate({m_studioPrepared ? L"ready" : L"error", current, m_studioError,
+                       m_studioPrepared ? 100 : percent, index});
     m_studioOptions.IsEnabled(true);
     RefreshStudioStatus();
     if (m_studioPrepared) {
-        EnsureModelAsync();
+        m_model_filename = kStudioDefaultChat;
+        LoadModelName();
+        m_model_ready.store(true);
         m_root.Focus(FocusState::Programmatic);
     } else {
         m_studioRetry.Focus(FocusState::Programmatic);

@@ -1456,6 +1456,14 @@ JsonArray st_catalogue() {
         for (auto const& f:e.files) {size+=f.approx_bytes;files.push_back(f.filename);}
         bool installed=::xllama::IsModelProvisioned(e.name,files);
         auto* entry=::xllama::FindManifestEntry(bundled,e.name);
+        auto dir=::xllama::utf8_to_wstring(::xllama::resolve_local_path("models/"+id));
+        std::error_code check_ec;
+        const bool local=std::filesystem::is_directory(dir,check_ec);
+        if (local && !::xllama::ModelDownloader::IsComplete(dir)) installed=false;
+        if (installed && local && id.rfind("hf-",0)==0) for (auto const& f:e.files) {
+            std::error_code ec;
+            if (std::filesystem::file_size(std::filesystem::path(dir)/f.filename,ec)!=f.approx_bytes || ec) {installed=false;break;}
+        }
         if (!image&&!chat&&!installed) continue;
         bool pullable=(image||chat)&&entry && pull_entry_loads_as_bundled(*entry,all) &&
             (image ? id==::xllama::diffusion::kDiffusionModel :
@@ -1468,7 +1476,8 @@ JsonArray st_catalogue() {
             auto model=value.GetObject();
             if (st_str(model,L"name")==id&&model.HasKey(L"modalities")) {row.Insert(L"modalities",model.GetNamedObject(L"modalities"));break;}
         }
-        st_set(row,L"source",id.rfind("hf-",0)==0?"huggingface":"catalogue");
+        st_set(row,L"source",id.rfind("hf-",0)==0&&!entry?"huggingface":"catalogue");
+        st_bool(row,L"repairable",id.rfind("hf-",0)==0 || pullable || id=="whisper-base-cpu-fp32");
         st_set(row,L"model_name",::xllama::wstring_to_utf8(e.model_name));
         for (auto const& f:e.files) if (f.filename.size()>5&&f.filename.substr(f.filename.size()-5)==L".gguf") {st_set(row,L"filename",::xllama::wstring_to_utf8(f.filename));break;}
         st_bool(row,L"trustedCatalogue",entry&&pull_entry_loads_as_bundled(*entry,all));
@@ -1549,6 +1558,12 @@ void st_hf_import(JsonObject const& request) {
     st_require(size<kStudioModelWarn||request.GetNamedBoolean(L"confirmed",false),
                "Very high memory risk; confirmation required");
     auto id=st_str(selected,L"id");
+    if (id==::xllama::wstring_to_utf8(::xllama::kStudioDefaultChat)) {
+        auto bundled=::xllama::LoadModelManifest(nullptr,false);
+        auto* entry=::xllama::FindManifestEntry(bundled,::xllama::kStudioDefaultChat);
+        st_require(entry&&entry->files.size()==1&&entry->files.front().sha256==::xllama::utf8_to_wstring(sha),"Starter model metadata differs");
+        st_download(*entry,true);return;
+    }
     auto root=st_read("studio-models.json");
     if (!root) {root=JsonObject();root.Insert(L"models",JsonArray());}
     auto rows=root.GetNamedArray(L"models");
@@ -1583,9 +1598,9 @@ void st_hf_import(JsonObject const& request) {
     if (selected.HasKey(L"modalities")) model.Insert(L"modalities",selected.GetNamedObject(L"modalities"));
     st_set(pin,L"filename",filename); st_set(pin,L"sha256",sha); st_num(pin,L"approx_bytes",static_cast<double>(size));
     files.Append(pin);model.Insert(L"files",files);
-    st_download(entry,true);
     rows.Append(model);
     st_write("studio-models.json",root,1024*1024);
+    st_download(entry,true);
     #endif
 }
 
@@ -1607,7 +1622,12 @@ void st_hf_image_import(JsonObject const& request) {
     if (!root) {root=JsonObject();root.Insert(L"models",JsonArray());}
     auto rows=root.GetNamedArray(L"models");
     st_require(rows.Size()<256,"Local catalogue limit reached");
-    for (auto const& value:rows) st_require(st_str(value.GetObject(),L"name")!=id,"Model already registered");
+    for (auto const& value:rows) if(st_str(value.GetObject(),L"name")==id) {
+        auto manifest=::xllama::LoadModelManifest();
+        auto* existing=::xllama::FindManifestEntry(manifest,::xllama::utf8_to_wstring(id));
+        st_require(existing&&existing->kind==L"diffusion","Registered image model metadata differs");
+        st_download(*existing,true);return;
+    }
     st_require(!::xllama::FindManifestEntry(::xllama::LoadModelManifest(),::xllama::utf8_to_wstring(id)),
         "Model identifier already exists");
     ::xllama::ManifestEntry entry;entry.name=::xllama::utf8_to_wstring(id);
@@ -1624,13 +1644,14 @@ void st_hf_image_import(JsonObject const& request) {
     JsonObject model;st_set(model,L"name",id);st_set(model,L"display",::xllama::wstring_to_utf8(entry.display));
     st_set(model,L"kind","diffusion");st_set(model,L"hf_base_url",::xllama::wstring_to_utf8(entry.hf_base_url));
     st_set(model,L"model_name",repo);model.Insert(L"files",files);
-    st_download(entry,true);
     rows.Append(model);st_write("studio-models.json",root,1024*1024);
+    st_download(entry,true);
     #endif
 }
 void st_remove_import(JsonObject const& request) {
     auto id=st_str(request,L"model");
     st_require(st_valid_id(id)&&id.rfind("hf-",0)==0,"Only Studio imports may be removed here");
+    st_require(id!=::xllama::wstring_to_utf8(::xllama::kStudioDefaultChat),"Starter model is required");
     auto root=st_read("studio-models.json");
     st_require(static_cast<bool>(root),"Local catalogue is empty");
     JsonArray remaining;
@@ -1670,6 +1691,18 @@ void st_set_model_context(JsonObject const& request){
 }
 
 void st_run_pull(JsonObject const& request) {
+    #ifndef XLLAMA_STORE_SKU
+    if (request.GetNamedBoolean(L"repair",false)) {
+        const auto id=st_str(request,L"model");
+        auto bundled=::xllama::LoadModelManifest(nullptr,false);
+        auto all=::xllama::LoadModelManifest();
+        auto* entry=::xllama::FindManifestEntry(bundled,::xllama::utf8_to_wstring(id));
+        if (!entry&&id.rfind("hf-",0)==0) entry=::xllama::FindManifestEntry(all,::xllama::utf8_to_wstring(id));
+        st_require(entry&&!entry->files.empty()&&!entry->hf_base_url.empty(),"Unknown registered model");
+        for (auto const& f:entry->files) st_require(!f.sha256.empty(),"Missing verified file hash");
+        st_download(*entry,id.rfind("hf-",0)==0);return;
+    }
+    #endif
     if (st_str(request,L"provider")=="huggingface") {st_hf_import(request);return;}
     if (st_str(request,L"provider")=="hfImage") {st_hf_image_import(request);return;}
     auto name=::xllama::resolve_pull_model_name(st_str(request,L"model"));
@@ -1838,6 +1871,12 @@ JsonObject st_status_locked() {
     JsonObject out;
     st_set(out,L"consoleFamily",st_console_family());
     st_bool(out,L"busy",g_studio_busy.load());
+    #ifndef XLLAMA_STORE_SKU
+    const auto setup=::xllama::StudioSetupSnapshot();
+    JsonObject startup;st_set(startup,L"phase",::xllama::wstring_to_utf8(setup.phase));
+    st_set(startup,L"model",::xllama::wstring_to_utf8(setup.model));st_set(startup,L"error",::xllama::wstring_to_utf8(setup.error));
+    st_num(startup,L"percent",setup.percent);st_num(startup,L"index",setup.index);out.Insert(L"setup",startup);
+    #endif
     auto download=::xllama::ModelDownloader::CurrentDownload();
     if(!download.model.empty()){JsonObject d;st_set(d,L"model",::xllama::wstring_to_utf8(download.model));st_num(d,L"completed",static_cast<double>(download.completed));st_num(d,L"total",static_cast<double>(download.total));out.Insert(L"download",d);}
     st_bool(out,L"stopping",g_studio_busy.load()&&g_studio_stop.load());
@@ -2019,8 +2058,17 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
             } else if (action=="removeModel") {
                 st_require(!g_studio_busy.load(),"Studio is running");
                 st_remove_import(request);
+            #ifndef XLLAMA_STORE_SKU
+            } else if (action=="retrySetup") {
+                st_require(!g_studio_busy.load(),"Xbox is busy");
+                if (::xllama::StudioSetupSnapshot().phase==L"error") ::xllama::studio_setup_retry.store(true);
+                out=st_status_locked();
+            #endif
             } else if (action=="start") {
                 st_require(!g_studio_busy.load(),"Xbox is busy");
+                #ifndef XLLAMA_STORE_SKU
+                st_require(::xllama::StudioSetupSnapshot().phase==L"ready","Starter models are being prepared; wait or retry setup");
+                #endif
                 auto kind=st_str(request,L"kind");
                 st_require(kind=="workflow"||kind=="chat"||kind=="image"||kind=="pull"||kind=="audio","Unknown job");
                 st_require(kind!="workflow"||!g_studio_github_connecting,"Wait for the GitHub connection check before starting a workflow");

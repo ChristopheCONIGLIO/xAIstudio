@@ -71,7 +71,11 @@ void MainPageController::StartApiPanel() {
     m_api_timer.Interval(std::chrono::seconds(1));
     m_api_tick_token = m_api_timer.Tick([weak_self](IInspectable const&, IInspectable const&) {
         if (auto s = weak_self.lock())
-            s->RefreshApiPanel();
+            {
+                if (studio_setup_retry.exchange(false) && !s->m_studioPreparing && !s->m_studioPrepared)
+                    s->PrepareStudioModels();
+                s->RefreshApiPanel();
+            }
     });
     m_api_timer.Start();
     RefreshApiPanel();
@@ -85,14 +89,17 @@ void MainPageController::RefreshStudioStatus() {
     const int port = server.port > 0 ? server.port :
         ::xllama::api::configured_api_port(::xllama::read_local_text("api-port.txt"));
     m_studioUrl.Text(m_lan_ip.empty() ? std::wstring{} : m_lan_ip + L":" + std::to_wstring(port));
+    const auto setup = StudioSetupSnapshot();
+    m_studioPercent = setup.percent;
     const bool downloading = m_studioPreparing;
     const bool failed = !m_studioError.empty() ||
         (!downloading && server.state == ::xllama::api::ServerState::Error);
     const bool stopped = m_studioPrepared && server.state == ::xllama::api::ServerState::Stopped;
     const bool ready = m_studioPrepared && !failed && !downloading &&
         server.state == ::xllama::api::ServerState::Running && !m_lan_ip.empty();
-    m_studioUrl.Visibility(ready ? Visibility::Visible : Visibility::Collapsed);
-    m_studioInstruction.Visibility(ready ? Visibility::Visible : Visibility::Collapsed);
+    const bool web_available = server.state == ::xllama::api::ServerState::Running && !m_lan_ip.empty();
+    m_studioUrl.Visibility(web_available ? Visibility::Visible : Visibility::Collapsed);
+    m_studioInstruction.Visibility(web_available ? Visibility::Visible : Visibility::Collapsed);
     m_studioStatus.Visibility(ready ? Visibility::Collapsed : Visibility::Visible);
     if (!ready || !m_studioWasReady)
         WakeStudioScreen();
@@ -108,7 +115,8 @@ void MainPageController::RefreshStudioStatus() {
                                        SolidColorBrush({255, 135, 135, 135}));
     std::wstring detail;
     if (downloading) {
-        m_studioStatus.Text(L"Downloading models... (" + std::to_wstring(m_studioPercent) + L"%)");
+        m_studioStatus.Text(L"Preparing models " + std::to_wstring(setup.index) + L"/3 · " + std::to_wstring(m_studioPercent) + L"%");
+        detail = setup.index == 1 ? L"Qwen3.5 4B" : setup.index == 2 ? L"SD-Turbo" : setup.index == 3 ? L"Whisper" : L"Checking storage...";
     } else if (!m_studioError.empty()) {
         m_studioStatus.Text(L"Model download failed");
         detail = m_studioError;

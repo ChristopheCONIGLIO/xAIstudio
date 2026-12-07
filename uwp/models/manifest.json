@@ -252,7 +252,11 @@
       "maker": "Liquid AI",
       "kind": "gguf",
       "gpu_layers": 99,
-      "sampling": { "temperature": 0.1, "top_k": 50, "repetition_penalty": 1.05 },
+      "sampling": {
+        "temperature": 0.1,
+        "top_k": 50,
+        "repetition_penalty": 1.05
+      },
       "hf_base_url": "https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct-GGUF/resolve/main",
       "files": [
         {
@@ -491,7 +495,7 @@
       ]
     },
     {
-      "_comment": "Granite-4.0-H-Tiny Q3_K_S (granitehybrid: Mamba2 + attention + routed experts), official IBM GGUF, Apache-2.0. The first resident MoE to clear the #273 gate; catalogue entry by owner decision 2026-12-01 (#525). Evidence: Series S T3 and H9 in bench/results/2026-11-24-granite40-h-tiny, Series S longchat and kvsnap PASS in bench/results/2026-12-01-granite40-h-tiny-console, verdict in docs/model-matrix.md \u00a7I1. Measured figures: docs/benchmarks.md. Template: Granite 4.0 (chat_format_for). Direct from HF (>2 GB). kind:gguf, CPU-only (routed experts, Mamba2 and Q3_K stay on the CPU, #421), KV-reuse, routing disabled.",
+      "_comment": "Granite-4.0-H-Tiny Q3_K_S (granitehybrid: Mamba2 + attention + routed experts), official IBM GGUF, Apache-2.0. The first resident MoE to clear the #273 gate; catalogue entry by owner decision 2026-12-01 (#525). Evidence: Series S T3 and H9 in bench/results/2026-11-24-granite40-h-tiny, Series S longchat and kvsnap PASS in bench/results/2026-12-01-granite40-h-tiny-console, verdict in docs/model-matrix.md §I1. Measured figures: docs/benchmarks.md. Template: Granite 4.0 (chat_format_for). Direct from HF (>2 GB). kind:gguf, CPU-only (routed experts, Mamba2 and Q3_K stay on the CPU, #421), KV-reuse, routing disabled.",
       "name": "granite40-h-tiny",
       "display": "Granite 4.0 H Tiny MoE (GGUF · CPU · 3.06 GB, experimental)",
       "kind": "gguf",
@@ -512,7 +516,11 @@
       "model_name": "LFM2.5 8B-A1B",
       "maker": "Liquid AI",
       "kind": "gguf",
-      "sampling": { "temperature": 0.2, "top_k": 80, "repetition_penalty": 1.05 },
+      "sampling": {
+        "temperature": 0.2,
+        "top_k": 80,
+        "repetition_penalty": 1.05
+      },
       "hf_base_url": "https://huggingface.co/unsloth/LFM2.5-8B-A1B-GGUF/resolve/main",
       "files": [
         {
@@ -581,6 +589,24 @@
           "remote": "whisper-base-cpu-fp32_decoder.onnx",
           "approx_bytes": 301700152,
           "sha256": "e80364b87e63fe25fd99d52d3210c7f116c43a673b1d01c79e974989cedfcb2f"
+        }
+      ]
+    },
+    {
+      "name": "hf-00fe7986ff5f6b463e62455821146049",
+      "display": "Qwen3.5 4B (Q4_K_M · GPU)",
+      "model_name": "unsloth/Qwen3.5-4B-GGUF",
+      "maker": "Alibaba Cloud",
+      "kind": "gguf",
+      "role": "chat",
+      "n_ctx": 4096,
+      "gpu_layers": 99,
+      "hf_base_url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/9b57f22a6a894e8db976ae8cc55f794b3ad18b94",
+      "files": [
+        {
+          "filename": "Qwen3.5-4B-Q4_K_M.gguf",
+          "approx_bytes": 2740937888,
+          "sha256": "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4"
         }
       ]
     }
