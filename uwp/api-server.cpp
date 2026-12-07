@@ -1590,18 +1590,29 @@ std::vector<std::string> servable_model_ids() {
     std::vector<std::string> ids;
     std::error_code ec;
     const std::filesystem::path root = ::xllama::resolve_local_path("models");
+    const auto manifest=::xllama::LoadModelManifest();
+    auto imported_ready = [&](const std::string& id) {
+        if (id.rfind("hf-",0)!=0) return true;
+        auto* model=::xllama::FindManifestEntry(manifest,::xllama::utf8_to_wstring(id));
+        if (!model||!::xllama::ModelDownloader::IsComplete((root/id).wstring())) return false;
+        for (auto const& file:model->files) {
+            std::error_code file_ec;
+            if (std::filesystem::file_size(root/id/file.filename,file_ec)!=file.approx_bytes||file_ec) return false;
+        }
+        return !model->files.empty();
+    };
     for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
         if (!entry.is_directory(ec))
             continue;
         std::vector<std::string> files;
         for (const auto& f : std::filesystem::directory_iterator(entry.path(), ec))
             files.push_back(f.path().filename().string());
-        if (::xllama::model_dir_files_ready(files))
-            ids.push_back(entry.path().filename().string());
+        const auto id=entry.path().filename().string();
+        if (::xllama::model_dir_files_ready(files)&&imported_ready(id)) ids.push_back(id);
     }
     std::sort(ids.begin(), ids.end());
     const std::string current = current_model_id();
-    if (!current.empty() && !::xllama::usb_import_pending(root / current) &&
+    if (!current.empty() && imported_ready(current) && !::xllama::usb_import_pending(root / current) &&
         std::find(ids.begin(), ids.end(), current) == ids.end())
         ids.push_back(current);
     return ids;

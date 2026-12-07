@@ -1651,7 +1651,9 @@ void st_hf_image_import(JsonObject const& request) {
 void st_remove_import(JsonObject const& request) {
     auto id=st_str(request,L"model");
     st_require(st_valid_id(id)&&id.rfind("hf-",0)==0,"Only Studio imports may be removed here");
+    #ifndef XLLAMA_STORE_SKU
     st_require(id!=::xllama::wstring_to_utf8(::xllama::kStudioDefaultChat),"Starter model is required");
+    #endif
     auto root=st_read("studio-models.json");
     st_require(static_cast<bool>(root),"Local catalogue is empty");
     JsonArray remaining;
@@ -1697,9 +1699,26 @@ void st_run_pull(JsonObject const& request) {
         auto bundled=::xllama::LoadModelManifest(nullptr,false);
         auto all=::xllama::LoadModelManifest();
         auto* entry=::xllama::FindManifestEntry(bundled,::xllama::utf8_to_wstring(id));
-        if (!entry&&id.rfind("hf-",0)==0) entry=::xllama::FindManifestEntry(all,::xllama::utf8_to_wstring(id));
+        if (!entry&&id.rfind("hf-",0)==0) {
+            auto registered=st_read("studio-models.json");
+            st_require(static_cast<bool>(registered),"Local catalogue is empty");
+            bool found=false;
+            for (auto const& row:registered.GetNamedArray(L"models"))
+                if (st_str(row.GetObject(),L"name")==id) {found=true;break;}
+            st_require(found,"Unknown registered model");
+            entry=::xllama::FindManifestEntry(all,::xllama::utf8_to_wstring(id));
+            st_require(entry&&entry->hf_base_url.rfind(L"https://huggingface.co/",0)==0,"Invalid import source");
+        }
         st_require(entry&&!entry->files.empty()&&!entry->hf_base_url.empty(),"Unknown registered model");
-        for (auto const& f:entry->files) st_require(!f.sha256.empty(),"Missing verified file hash");
+        for (auto const& f:entry->files) st_require(st_hex(::xllama::wstring_to_utf8(f.sha256),64),"Missing verified file hash");
+        {
+            auto permit=acquire_compute_job_or_busy();
+            st_require(static_cast<bool>(permit),"Inference worker busy");
+            auto hub_lock=acquire_hub_or_busy();
+            st_require(hub_lock.owns_lock(),"Inference worker busy");
+            auto& hub=::xllama::session_hub();
+            if(hub.model==id) hub.reset_locked();
+        }
         st_download(*entry,id.rfind("hf-",0)==0);return;
     }
     #endif
@@ -1916,6 +1935,7 @@ void studio_handle(StreamSocket const& socket,HttpRequest const& req,bool remote
         auto request=JsonObject::Parse(winrt::to_hstring(req.body));
         auto action=st_str(request,L"action");
         if (remote) {
+            st_require(!request.GetNamedBoolean(L"repair",false),"Repair requires the Xbox-hosted interface");
             st_require(action=="hfFiles"||action=="status"||(action=="start"&&st_str(request,L"kind")=="pull"),"Remote action not allowed");
         }
         if (action=="hfSearch"||action=="hfFiles"||action=="catalogue"||action=="audioResult") {

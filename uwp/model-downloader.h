@@ -9,6 +9,7 @@
 
     #include <atomic>
     #include <mutex>
+    #include <utility>
     #include <functional>
     #include <string>
     #include <vector>

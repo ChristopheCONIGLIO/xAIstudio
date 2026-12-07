@@ -598,7 +598,6 @@
       "model_name": "unsloth/Qwen3.5-4B-GGUF",
       "maker": "Alibaba Cloud",
       "kind": "gguf",
-      "role": "chat",
       "n_ctx": 4096,
       "gpu_layers": 99,
       "hf_base_url": "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/9b57f22a6a894e8db976ae8cc55f794b3ad18b94",

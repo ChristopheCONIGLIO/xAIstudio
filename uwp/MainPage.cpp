@@ -8,12 +8,7 @@
 
 namespace xllama {
 
-// First-launch / empty-settings default. Shipping builds are `unified`
-// (XLLAMA_USE_LLAMA): default chat role is `lfm25-350m`. Fastest/lightest
-// floor is `lfm25-230m`. Numbers live in `docs/benchmarks.md`. ORT-only
-// builds keep the classic SmolLM2 CPU int4.
-// bench/configs/settings-modern.json leaves the model unset, so it lands here
-// too (docs/recommended-config.md).
+// Unified Studio uses the pinned Qwen starter model; other SKUs retain their defaults.
 std::wstring DefaultChatModelId() {
     #if defined(XLLAMA_USE_LLAMA) && !defined(XLLAMA_STORE_SKU)
     return kStudioDefaultChat;
