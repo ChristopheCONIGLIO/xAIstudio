@@ -32,10 +32,10 @@ flowchart LR
 
 | | Workspace | What you can do |
 | :---: | --- | --- |
-| 💬 | **Chat** | Chat with local language models, keep history and copy syntax-highlighted code. |
-| 🖼️ | **Image** | Generate images on the console with compatible models. |
+| 💬 | **Chat** | Chat with local language models, keep history, copy syntax-highlighted code and choose Off, Limited or Auto thinking on supported models. |
+| 🖼️ | **Image** | Generate images locally and inspect them in an interactive zoomable viewer. |
 | 🔊 | **Audio** | Transcribe WAV audio and generate speech. |
-| ⚡ | **Automate** | Connect AI blocks, run visual workflows autonomously and inspect their results. |
+| ⚡ | **Automate** | Connect AI blocks, run visual workflows autonomously and inspect results with unread indicators and interactive image previews. |
 
 Manage language models in Installed, Verified and Explore. Browse Hugging Face, install compatible models and run short inference checks. Model speed and context depend on available console memory. Jobs run sequentially.
 
