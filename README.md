@@ -44,14 +44,14 @@ Manage language models in Installed, Verified and Explore. Browse Hugging Face, 
 **Requirements:** Xbox in Developer Mode, a device on the same trusted local network, and enough storage for the models.
 
 1. Enable [Xbox Developer Mode](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation).
-2. Download the Unified package from a successful [Xbox build](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/workflows/build-uwp.yml) (sign in to GitHub to download build artifacts).
+2. Download `xAI-Studio-Xbox.zip` from a successful [Xbox build](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/workflows/build-uwp.yml) (sign in to GitHub to download build artifacts).
 3. Enable Xbox Device Portal in Dev Home and install the MSIX with the supplied dependency and signing certificate as required.
 4. Launch xAI Studio and allow initial model setup to complete.
 5. Open the address displayed on the television in your browser, for example `http://192.168.1.21:11434`.
 
 [Detailed installation guide](docs/install-release.md) · [User guide](docs/using-the-app.md)
 
-The initial embedded studio was tested on Xbox Series X. The latest revisions still require console validation; Series S compatibility has not been independently established for this fork.
+The initial embedded studio was tested on Xbox Series X. The current build is not yet validated on physical hardware; Series S compatibility has not been independently established for this fork. See the [console validation checklist](docs/release-readiness.md).
 
 > The local HTTP server does not authenticate clients. Only use it on a trusted private network. Never expose the port to the internet.
 

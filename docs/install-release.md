@@ -15,11 +15,11 @@ The Device Portal uses its own credentials and certificate. It is separate from 
 
 ## 2. Get the package
 
-Use only this repository's [Releases](https://github.com/ChristopheCONIGLIO/xAIstudio/releases) or its [UWP build artifacts](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/workflows/build-uwp.yml). If using CI, choose the successful **Unified** build for the desired commit. The archive and internal package names may still contain `xllama`; the installed application is xAI Studio.
+Use only this repository's [Releases](https://github.com/ChristopheCONIGLIO/xAIstudio/releases) or its [UWP build artifacts](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/workflows/build-uwp.yml). If using CI, choose the successful **Unified** build for the desired commit. The current download is named `xAI-Studio-Xbox.zip`. Older build artifacts were named `xllama-appx`. Internal MSIX, executable and certificate filenames may retain `xllama`; the installed application is xAI Studio.
 
 Extract the archive. Locate the MSIX, `Microsoft.VCLibs.x64.14.00.appx`, test signing certificate and `SHA256SUMS` if supplied. Keep every file named in the checksums together.
 
-Verify the supplied checksums:
+If a `SHA256SUMS` file is supplied, verify its checksums:
 
 ```bash
 # macOS
@@ -31,6 +31,8 @@ sha256sum -c SHA256SUMS
 All entries must report OK. Do not install an unverified or unexpected package.
 
 ## 3. Install
+
+For an existing xAI Studio installation, install the newer revision over it. Do not uninstall the existing application just to update: uninstalling can delete installed models and other LocalState data. The package identity must remain `ChristopheCONIGLIO.xAIstudio` with its matching publisher certificate.
 
 In Xbox Device Portal, open My games & apps, add the MSIX and supply the Visual C++ framework dependency when prompted. Supply the matching test certificate if required. If the certificate is rejected, use the platform's supported test-signing procedure; do not disable security checks.
 

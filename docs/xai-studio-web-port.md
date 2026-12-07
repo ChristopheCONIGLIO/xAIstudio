@@ -1,6 +1,6 @@
 # Studio architecture
 
-xAI studio is an Xbox UWP application with a C++ inference backend derived from [xllama](https://github.com/gianlucamazza/xllama) and an embedded browser interface.
+xAI Studio is an Xbox UWP application with a C++ inference backend derived from [xllama](https://github.com/gianlucamazza/xllama) and an embedded browser interface.
 
 ## Components
 
@@ -32,4 +32,4 @@ The server uses revision counters and file replacement to coordinate updates. No
 
 ## Validation
 
-The initial integrated web studio was compiled and exercised on Xbox Series X. Current UI changes and new session editing commands have received JavaScript syntax review but require a new UWP build and console validation.
+The initial integrated web studio was exercised on Xbox Series X. Current revisions require package-specific console validation. See [the validation checklist](release-readiness.md).

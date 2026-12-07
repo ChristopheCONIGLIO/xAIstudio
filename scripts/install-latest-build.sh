@@ -11,14 +11,11 @@
 # By default the app launches into the normal UI. Pass --bench to also upload
 # bench.flag so the next launch runs headless bench mode (delete
 # LocalState\bench.flag via WDP before UI or validate-console.sh otherwise).
-# MSIX uninstall wipes LocalState — re-provision models after a fresh install.
+# Updates preserve LocalState; --provision is optional for fresh installations.
 # --provision does it for the console-gate model set, after the registration has
 # settled (provisioning too early lands in a container the OS then resets).
 #
-# --store downloads the Store SKU artifact (xllama-appx-store) from a
-# workflow_dispatch run that set store_sku=true. That SKU has no headless
-# flags — --bench is rejected. Same package identity as dev for now, so this
-# replaces the Dev Mode install on the console (docs/release-readiness.md).
+# Store SKU is not distributed by this fork.
 # No local Windows VM: packages come from GitHub Actions windows-2022 only.
 
 set -euo pipefail
@@ -48,13 +45,9 @@ done
 GATE_MODELS=(smollm2-360m-cpu-int4 smollm2-360m-dml-fp16-v2 lfm25-350m
 	qwen25-coder-0.5b lfm25-1.2b-thinking sd-turbo-fp16)
 BRANCH="${BRANCH:-$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD)}"
-ARTIFACT_NAME="xllama-appx"
+ARTIFACT_NAME="xAI-Studio-Xbox"
 if [[ "$STORE_SKU" == true ]]; then
-	ARTIFACT_NAME="xllama-appx-store"
-fi
-if [[ "$STORE_SKU" == true && "$UPLOAD_BENCH" == true ]]; then
-	echo "ERROR: --bench is not supported on the Store SKU (headless flags compiled out)." >&2
-	echo "Omit --bench, or install the dev artifact without --store." >&2
+	echo "ERROR: Store SKU is not distributed by xAI Studio." >&2
 	exit 1
 fi
 WORK_DIR="/tmp/xllama-install-$$"
@@ -78,13 +71,13 @@ if [[ "$STORE_SKU" == true ]]; then
 	# no download probe).
 	while IFS= read -r candidate; do
 		[[ -z "$candidate" || "$candidate" == "null" ]] && continue
-		if gh api "repos/gianlucamazza/xllama/actions/runs/${candidate}/artifacts" \
+		if gh api "repos/ChristopheCONIGLIO/xAIstudio/actions/runs/${candidate}/artifacts" \
 			--jq '.artifacts[].name' 2>/dev/null | grep -qx "$ARTIFACT_NAME"; then
 			RUN_ID="$candidate"
 			break
 		fi
 	done < <(gh run list \
-		--repo gianlucamazza/xllama \
+		--repo ChristopheCONIGLIO/xAIstudio \
 		--branch "$BRANCH" \
 		--workflow build-uwp \
 		--status success \
@@ -93,7 +86,7 @@ if [[ "$STORE_SKU" == true ]]; then
 		--jq '.[].databaseId' 2>/dev/null || true)
 else
 	RUN_ID=$(gh run list \
-		--repo gianlucamazza/xllama \
+		--repo ChristopheCONIGLIO/xAIstudio \
 		--branch "$BRANCH" \
 		--workflow build-uwp \
 		--status success \
@@ -117,7 +110,7 @@ echo "==> Run ID: ${RUN_ID}"
 mkdir -p "$WORK_DIR"
 echo "==> Downloading artifact '${ARTIFACT_NAME}' ..."
 gh run download "$RUN_ID" \
-	--repo gianlucamazza/xllama \
+	--repo ChristopheCONIGLIO/xAIstudio \
 	--name "$ARTIFACT_NAME" \
 	--dir "$WORK_DIR"
 
@@ -130,35 +123,7 @@ fi
 
 echo "==> Found MSIX: $MSIX"
 
-# Uninstall current version first to avoid MSIX update requiring space for both old+new.
-echo "==> Uninstalling current version (if any) ..."
-CSRF=$(curl "${CURL_AUTH[@]}" "$(wdp_base_url)/" \
-	-o /dev/null -D - 2>/dev/null |
-	sed -n 's/.*[Cc][Ss][Rr][Ff]-[Tt]oken=\([^;[:space:]]*\).*/\1/p' | tr -d '\r' | head -1)
-CURRENT_PFN=$(curl "${CURL_AUTH[@]}" \
-	"$(wdp_base_url)/api/app/packagemanager/packages" |
-	python3 -c 'import json,sys,os; d=json.load(sys.stdin); [print(p["PackageFullName"]) for p in d.get("InstalledPackages",[]) if any(a in p.get("PackageRelativeId","") for a in ("GianlucaMazza.xllama","VenereLabs.xllama"))]' 2>/dev/null || true)
-if [[ -n "$CURRENT_PFN" ]]; then
-	# May list several packages during the VenereLabs -> GianlucaMazza identity
-	# migration (old and new family can be registered side by side).
-	while IFS= read -r pfn; do
-		[[ -z "$pfn" ]] && continue
-		# --fail: WDP reports uninstall errors via HTTP status; without it a
-		# failed DELETE would print "Uninstalled" and leave the old identity
-		# registered while the install continues.
-		if ! curl "${CURL_AUTH[@]}" --fail \
-			-H "X-CSRF-Token:${CSRF}" -X DELETE \
-			"$(wdp_base_url)/api/app/packagemanager/package?package=${pfn}" >/dev/null; then
-			echo "ERROR: failed to uninstall ${pfn}; aborting before install" >&2
-			exit 1
-		fi
-		echo "  Uninstalled $pfn"
-	done <<<"$CURRENT_PFN"
-	sleep 2
-else
-	echo "  (not installed)"
-fi
-
+# Update in place to preserve LocalState and installed models.
 echo "==> Installing on Xbox at ${XBOX_IP} ..."
 "${SCRIPT_DIR}/deploy.sh" "$MSIX"
 
@@ -200,7 +165,7 @@ if [[ "$PROVISION" == true ]]; then
 	"${SCRIPT_DIR}/provision-models.sh" --force "${GATE_MODELS[@]}"
 else
 	echo ""
-	echo "==> LocalState was wiped by the uninstall. The console gates need:"
+	echo "==> Existing LocalState was not explicitly removed. For a fresh install, console gates may need:"
 	echo "      ./scripts/provision-models.sh --force ${GATE_MODELS[*]}"
 	echo "    (or re-run this script with --provision)"
 fi

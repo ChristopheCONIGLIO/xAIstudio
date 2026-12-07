@@ -41,10 +41,9 @@ BASE_URL="$(wdp_base_url)"
 # shellcheck disable=SC1090,SC1091
 source "${DEPLOY_SCRIPT_DIR}/wdp-file-upload.sh"
 wdp_setup_curl_auth "${WDP_CURL_TIME_LIMIT[@]}"
-APP_ID="GianlucaMazza.xllama"
-# Pre-rebrand package identity (≤ v1.4.x installs). Kept so pfn/uninstall/log
-# sub-commands still find an old package during the migration window.
-APP_ID_LEGACY="VenereLabs.xllama"
+APP_ID="ChristopheCONIGLIO.xAIstudio"
+# Do not target unrelated upstream installations.
+APP_ID_LEGACY="$APP_ID"
 
 # Xbox WDP requires X-CSRF-Token on all POST/DELETE requests; extract it from
 # the Set-Cookie header of a plain GET.
@@ -226,8 +225,7 @@ data = json.load(sys.stdin)
 matches = [
     p for p in data.get("Processes", [])
     if "xllama" in p.get("ImageName", "").lower()
-    or "GianlucaMazza.xllama" in p.get("PackageFullName", "")
-    or "VenereLabs.xllama" in p.get("PackageFullName", "")
+    or "ChristopheCONIGLIO.xAIstudio" in p.get("PackageFullName", "")
 ]
 if not matches:
     print("xllama process: not running")
@@ -258,8 +256,7 @@ except ValueError:
     sys.exit(2)
 running = any(
     "xllama" in p.get("ImageName", "").lower()
-    or "GianlucaMazza.xllama" in p.get("PackageFullName", "")
-    or "VenereLabs.xllama" in p.get("PackageFullName", "")
+    or "ChristopheCONIGLIO.xAIstudio" in p.get("PackageFullName", "")
     for p in data.get("Processes", [])
 )
 sys.exit(0 if running else 1)

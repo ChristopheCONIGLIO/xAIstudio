@@ -19,5 +19,5 @@ jobs:
           variant: unified
           patched: "true"
           store_sku: "false"
-          artifact: xllama-appx
+          artifact: xAI-Studio-Xbox
           build_revision: ${{ github.run_number }}

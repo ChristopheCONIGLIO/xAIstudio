@@ -30,8 +30,8 @@
     PhonePublisherId="00000000-0000-0000-0000-000000000000" />
 
   <Properties>
-    <DisplayName>core 117</DisplayName>
-    <PublisherDisplayName>Gianluca Mazza</PublisherDisplayName>
+    <DisplayName>xAI Studio</DisplayName>
+    <PublisherDisplayName>ChristopheCONIGLIO</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 
@@ -47,13 +47,13 @@
   <Applications>
     <Application Id="xllama" Executable="xllama.exe" EntryPoint="xllama.App">
       <uap:VisualElements
-        DisplayName="core 117"
+        DisplayName="xAI Studio"
         Description="Local AI studio for Xbox Series X and Series S"
-        BackgroundColor="#FFFFFF"
+        BackgroundColor="#000000"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">
-        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" ShortName="core 117" />
-        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#FFFFFF" />
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" ShortName="xAI Studio" />
+        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#000000" />
         <uap:InitialRotationPreference>
           <uap:Rotation Preference="landscape" />
         </uap:InitialRotationPreference>

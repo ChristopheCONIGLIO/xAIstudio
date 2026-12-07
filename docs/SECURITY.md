@@ -1,6 +1,6 @@
 # Security
 
-xAI studio is an early Developer Mode project for trusted local networks.
+xAI Studio is an early Developer Mode project for trusted local networks.
 
 The embedded HTTP server starts automatically and has no authentication or per-user isolation. Anyone who can reach the port may access stored conversations, images, workflows and inference endpoints. Do not forward it to the internet or use it on a shared/untrusted network.
 
