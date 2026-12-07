@@ -8,7 +8,7 @@
 
 Turn your Xbox into a local AI server. Control everything from your browser.
 
-[Install](#installation) · [Features](#features) · [How it works](#how-it-works)
+[Install](#installation) · [Features](#features) · [How it works](#how-it-works) · [User guide](docs/using-the-app.md)
 
 </div>
 
@@ -51,7 +51,7 @@ Manage language models in Installed, Verified and Explore. Browse Hugging Face, 
 
 [Detailed installation guide](docs/install-release.md) · [User guide](docs/using-the-app.md)
 
-The initial embedded studio was tested on Xbox Series X. The current build is not yet validated on physical hardware; Series S compatibility has not been independently established for this fork. See the [console validation checklist](docs/release-readiness.md).
+Physical Xbox Series X screenshots supplied on 7 December 2026 show the browser interface, Qwen3.5 GPU chat with Thinking Off and Limited, SD-Turbo image generation, workflow execution and the installed model library. These observations are partial validation evidence, not a complete release acceptance test. Series S compatibility has not been independently established for this fork. See the [console validation checklist](docs/release-readiness.md).
 
 > The local HTTP server does not authenticate clients. Only use it on a trusted private network. Never expose the port to the internet.
 
