@@ -73,6 +73,10 @@ Physical Xbox Series X screenshots supplied on 7 December 2026 show the browser 
 
 > The local HTTP server does not authenticate clients. Only use it on a trusted private network. Never expose the port to the internet.
 
+## Contact & feedback
+
+Questions, suggestions or bug reports? Contact [christophe.coniglio@gmail.com](mailto:christophe.coniglio@gmail.com) or open a [GitHub issue](https://github.com/ChristopheCONIGLIO/xAIstudio/issues). For suspected security vulnerabilities, please use email rather than posting details publicly.
+
 ## Credits & license
 
 xAI Studio is maintained by [ChristopheCONIGLIO](https://github.com/ChristopheCONIGLIO), powered by the [xllama](https://github.com/gianlucamazza/xllama) inference engine created by Gianluca Mazza and its contributors. Original copyright and third-party notices are retained.
