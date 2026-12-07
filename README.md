@@ -10,6 +10,8 @@ Turn your Xbox into a local AI server. Control everything from your browser.
 
 [Install](#installation) · [Features](#features) · [How it works](#how-it-works) · [User guide](docs/using-the-app.md)
 
+<img src="docs/screenshots/09-xbox-setup.webp" alt="xAI Studio running on an Xbox Series X" width="720">
+
 </div>
 
 ---
@@ -39,6 +41,21 @@ flowchart LR
 
 Manage language models in Installed, Verified and Explore. Browse Hugging Face, install compatible models and run short inference checks. Model speed and context depend on available console memory. Jobs run sequentially.
 
+## xAI Studio in action
+
+<table>
+<tr>
+<td width="50%"><b>Local chat</b><br><a href="docs/screenshots/02-chat-answer.webp"><img src="docs/screenshots/02-chat-answer.webp" alt="Qwen3.5 answering a question about black holes" width="100%"></a></td>
+<td width="50%"><b>Image generation</b><br><a href="docs/screenshots/04-image-generation.webp"><img src="docs/screenshots/04-image-generation.webp" alt="Xbox controller generated with SD-Turbo" width="100%"></a></td>
+</tr>
+<tr>
+<td width="50%"><b>Visual workflows</b><br><a href="docs/screenshots/05-workflow-editor.webp"><img src="docs/screenshots/05-workflow-editor.webp" alt="Visual workflow editor with AI and GitHub nodes" width="100%"></a></td>
+<td width="50%"><b>Workflow results</b><br><a href="docs/screenshots/07-workflow-result.webp"><img src="docs/screenshots/07-workflow-result.webp" alt="Completed image workflow" width="100%"></a></td>
+</tr>
+</table>
+
+See the [illustrated user guide](docs/using-the-app.md) for all screenshots, including thinking controls, code generation, live workflow execution and the model library.
+
 ## Installation
 
 **Requirements:** Xbox in Developer Mode, a device on the same trusted local network, and enough storage for the models.
@@ -51,7 +68,7 @@ Manage language models in Installed, Verified and Explore. Browse Hugging Face, 
 
 [Detailed installation guide](docs/install-release.md) · [User guide](docs/using-the-app.md)
 
-Physical Xbox Series X screenshots supplied on 7 December 2026 show the browser interface, Qwen3.5 GPU chat with Thinking Off and Limited, SD-Turbo image generation, workflow execution and the installed model library. These observations are partial validation evidence, not a complete release acceptance test. Series S compatibility has not been independently established for this fork. See the [console validation checklist](docs/release-readiness.md).
+Physical Xbox Series X screenshots supplied on 7 December 2026 show the browser interface, Qwen3.5 GPU chat, image generation, workflow execution and the installed model library. These screenshots are partial validation evidence, not a complete release acceptance test. Series S compatibility has not been independently established for this fork. See the [console validation checklist](docs/release-readiness.md).
 
 > The local HTTP server does not authenticate clients. Only use it on a trusted private network. Never expose the port to the internet.
 
