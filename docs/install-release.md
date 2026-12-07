@@ -40,7 +40,7 @@ The original [Device Portal documentation](https://learn.microsoft.com/en-us/win
 
 ## 4. Start xAI Studio
 
-Launch xAI Studio from Dev Home. On first launch it prepares Qwen3.5 4B Q4_K_M (GPU, 4096-token starting context), SD-Turbo and Whisper base. The three models use about 5.65 GB of download storage, plus temporary working space. The console downloads them one at a time automatically; system voices handle speech synthesis. The browser displays the setup status and can retry a failed setup. Downloads require internet access; the local inference does not require a cloud AI account.
+Launch xAI Studio from Dev Home. On first launch it prepares Qwen3.5 4B Q4_K_M (GPU, 32,768-token starting context), SD-Turbo and Whisper base. The three models use about 5.65 GB of download storage, plus temporary working space. The console downloads them one at a time automatically; system voices handle speech synthesis. The browser displays the setup status and can retry a failed setup. Downloads require internet access; the local inference does not require a cloud AI account.
 
 When the console is ready, open the HTTP address shown on its screen, normally `http://<xbox-ip>:11434`.
 
