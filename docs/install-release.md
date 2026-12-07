@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Xbox Series console in Developer Mode (Series X tested with the first embedded studio).
+- Xbox Series console in Developer Mode (Series X partially validated; Series S not independently validated).
 - Xbox developer account and access to Dev Home.
 - A computer or phone on the same trusted local network.
 - Internet access and sufficient console storage for the initial models.

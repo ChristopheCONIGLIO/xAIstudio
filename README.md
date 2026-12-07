@@ -8,7 +8,7 @@
 
 Turn your Xbox into a local AI server. Control everything from your browser.
 
-[Install](#installation) · [Features](#features) · [How it works](#how-it-works) · [User guide](docs/using-the-app.md)
+[Download](https://github.com/ChristopheCONIGLIO/xAIstudio/releases) · [Install](#installation) · [Features](#features) · [How it works](#how-it-works) · [User guide](docs/using-the-app.md)
 
 <img src="docs/screenshots/09-xbox-setup.webp" alt="xAI Studio running on an Xbox Series X" width="720">
 
@@ -61,7 +61,7 @@ See the [illustrated user guide](docs/using-the-app.md) for all screenshots, inc
 **Requirements:** Xbox in Developer Mode, a device on the same trusted local network, and enough storage for the models.
 
 1. Enable [Xbox Developer Mode](https://learn.microsoft.com/en-us/windows/uwp/xbox-apps/devkit-activation).
-2. Download `xAI-Studio-Xbox.zip` from a successful [Xbox build](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/workflows/build-uwp.yml) (sign in to GitHub to download build artifacts).
+2. Download `xAI-Studio-Xbox.zip` from [Releases](https://github.com/ChristopheCONIGLIO/xAIstudio/releases). Development builds remain available from [Actions](https://github.com/ChristopheCONIGLIO/xAIstudio/actions/workflows/build-uwp.yml).
 3. Enable Xbox Device Portal in Dev Home and install the MSIX with the supplied dependency and signing certificate as required.
 4. Launch xAI Studio and allow initial model setup to complete.
 5. Open the address displayed on the television in your browser, for example `http://192.168.1.21:11434`.
@@ -78,4 +78,4 @@ xAI Studio is maintained by [ChristopheCONIGLIO](https://github.com/ChristopheCO
 
 [MIT license](LICENSE) · [Third-party notices](LICENSES/NOTICE) · [Privacy](docs/privacy.md) · [Security](docs/SECURITY.md)
 
-Independent project. Not affiliated with or endorsed by Microsoft or Xbox.
+Independent project. Not affiliated with or endorsed by Microsoft, Xbox, or xAI.

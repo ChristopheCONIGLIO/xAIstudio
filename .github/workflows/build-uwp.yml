@@ -21,3 +21,51 @@ jobs:
           store_sku: "false"
           artifact: xAI-Studio-Xbox
           build_revision: ${{ github.run_number }}
+
+  publish-v1:
+    name: Publish v1.0.0
+    needs: build
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[release-v1.0.0]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Assemble verified release archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" --name xAI-Studio-Xbox --dir "$RUNNER_TEMP/package"
+          python - <<'PY'
+          import hashlib, os, pathlib, zipfile
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          files = sorted(p for p in (root / "package").rglob("*") if p.is_file())
+          assert len([p for p in files if p.suffix.lower() == ".msix"]) == 1, "Expected exactly one MSIX"
+          assert any(p.suffix.lower() == ".appx" for p in files), "Missing framework dependency"
+          assert any(p.suffix.lower() == ".cer" for p in files), "Missing signing certificate"
+          assert len({p.name.lower() for p in files}) == len(files), "Duplicate file names"
+          checksums = []
+          target = root / "xAI-Studio-Xbox.zip"
+          with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+              for p in files:
+                  z.write(p, p.name)
+                  checksums.append(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}")
+              z.writestr("SHA256SUMS", "\n".join(checksums) + "\n")
+              z.write("LICENSE", "LICENSE")
+              for p in pathlib.Path("LICENSES").rglob("*"):
+                  if p.is_file():
+                      z.write(p, p.as_posix())
+          (root / "xAI-Studio-Xbox.zip.sha256").write_text(f"{hashlib.sha256(target.read_bytes()).hexdigest()}  {target.name}\n")
+          PY
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            echo "Release v1.0.0 already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create v1.0.0 "$RUNNER_TEMP/xAI-Studio-Xbox.zip" "$RUNNER_TEMP/xAI-Studio-Xbox.zip.sha256" --target "$GITHUB_SHA" --title "xAI Studio 1.0.0 — Developer Mode" --notes-file docs/releases/v1.0.0.md --latest
