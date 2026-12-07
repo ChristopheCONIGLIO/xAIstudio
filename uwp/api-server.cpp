@@ -948,6 +948,23 @@ std::string read_context_override(const ::xllama::ApiRequestFields& fields, int 
 }
 
 // The chat request's model id, as handle_chat_locked resolves it.
+std::string prompt_model_identity(const std::string& id, const ::xllama::ManifestEntry* entry) {
+    if (id.rfind("hf-", 0) != 0 || !entry || entry->kind != L"gguf")
+        return id;
+    for (const auto& file : entry->files) {
+        const auto& name = file.filename;
+        if (name.size() > 5 && name.substr(name.size() - 5) == L".gguf")
+            return ::xllama::wstring_to_utf8(name);
+    }
+    return entry->model_name.empty() ? id : ::xllama::wstring_to_utf8(entry->model_name);
+}
+
+std::string prompt_model_identity(const std::string& id) {
+    if (id.rfind("hf-", 0) != 0) return id;
+    const auto manifest = ::xllama::LoadModelManifest();
+    return prompt_model_identity(id, ::xllama::FindManifestEntry(manifest, ::xllama::utf8_to_wstring(id)));
+}
+
 std::string request_model(const ::xllama::ApiRequestFields& fields) {
     std::string model = fields.model();
     return model.empty() ? ::xllama::read_local_text("model.txt") : model;
@@ -1007,7 +1024,7 @@ std::string write_tool_proposal(::xllama::GenerateParams gp, const ::xllama::Too
     using Clock = std::chrono::steady_clock;
     const bool native = native_wire(response);
     const bool stream = sse != nullptr;
-    const auto markup = ::xllama::chat_format_for(model, thinking).thinking_markup;
+    const auto markup = ::xllama::chat_format_for(prompt_model_identity(model), thinking).thinking_markup;
     const auto prefill = ::xllama::thinking_prefill_at_end(gp.prompt, markup);
     ::xllama::ReasoningTokenCounter reasoning_tokens(prefill, markup);
     gp.on_token = [&reasoning_tokens](std::string_view piece) { reasoning_tokens.push(piece); };
@@ -1411,7 +1428,7 @@ std::string handle_chat_locked(const ::xllama::ApiRequestFields& fields, const s
     if (system.empty())
         system = model_is_coding ? ::xllama::kCodingSystemPrompt : ::xllama::kDefaultSystemPrompt;
 
-    const ::xllama::ChatFormat fmt = ::xllama::chat_format_for(model, thinking);
+    const ::xllama::ChatFormat fmt = ::xllama::chat_format_for(prompt_model_identity(model), thinking);
     ::xllama::GenerateParams gp;
     gp.stop_sequences = fmt.stop_sequences;
     gp.reuse_kv = false; // OpenAI chat is stateless: messages[] carry full history
@@ -1704,9 +1721,10 @@ std::string models_json() {
             m.n_ctx = active_n_ctx;
         m.embedding = ::xllama::role_is_embedding(m.role);
         const bool chat = ::xllama::role_is_chat(m.role);
-        m.reasoning = ::xllama::model_is_thinking(id);
-        m.reasoning_control = chat && ::xllama::model_supports_reasoning_control(id);
-        m.reasoning_budget = chat && m.kind == "gguf" && ::xllama::model_supports_reasoning_budget(id);
+        const auto prompt_id = prompt_model_identity(id, entry);
+        m.reasoning = ::xllama::model_is_thinking(prompt_id);
+        m.reasoning_control = chat && ::xllama::model_supports_reasoning_control(prompt_id);
+        m.reasoning_budget = chat && m.kind == "gguf" && ::xllama::model_supports_reasoning_budget(prompt_id);
         m.tools = m.kind == "gguf" && chat && gguf_model_renders_tools(id);
         // What a chat request that sets no sampling field gets for this model.
         m.has_sampling = chat && m.kind != "diffusion";
@@ -2288,7 +2306,7 @@ std::string catalog_list_json() {
         e.pullable = ::xllama::api_pull_model_allowed(pull_descriptor(entry, trust)) &&
                      pull_entry_loads_as_bundled(entry, effective_manifest);
         e.embedding = ::xllama::role_is_embedding(e.role);
-        e.reasoning = ::xllama::model_is_thinking(e.id);
+        e.reasoning = ::xllama::model_is_thinking(prompt_model_identity(e.id, &entry));
         e.has_sampling = ::xllama::role_is_chat(e.role);
         e.sampling = ::xllama::resolve_sampling(entry.sampling);
         entries.push_back(std::move(e));
@@ -2700,7 +2718,7 @@ void handle_connection(StreamSocket const& socket, uint64_t generation) {
             // `think`, mapped onto them): a switch the model cannot honour is
             // the client's error, so it is refused here, not after a load.
             const ::xllama::ReasoningDecision reasoning = ::xllama::decide_reasoning(
-                request_model(fields), ::xllama::read_reasoning_fields(body));
+                prompt_model_identity(request_model(fields)), ::xllama::read_reasoning_fields(body));
             if (!reasoning.error.empty()) {
                 write_response(
                     socket, "400 Bad Request",
