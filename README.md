@@ -36,10 +36,10 @@ flowchart LR
 | :---: | --- | --- |
 | 💬 | **Chat** | Chat with local language models, keep history, copy syntax-highlighted code and choose Off, Limited or Auto thinking on supported models. |
 | 🖼️ | **Image** | Generate images locally and inspect them in an interactive zoomable viewer. |
-| 🔊 | **Audio** | Transcribe WAV audio and generate speech. |
-| ⚡ | **Automate** | Connect AI blocks, run visual workflows autonomously and inspect results with unread indicators and interactive image previews. |
+| ⚡ | **Automate** | Connect AI blocks, run visual workflows autonomously and inspect results. |
+| 📚 | **Model Library** | Search Hugging Face, download compatible GGUF models directly to Xbox and manage installed models. |
 
-Manage language models in Installed, Verified and Explore. Browse Hugging Face, install compatible models and run short inference checks. Model speed and context depend on available console memory. Jobs run sequentially.
+Additional tools include WAV transcription and text-to-speech. Model speed and context depend on available console memory. Jobs run sequentially.
 
 ## xAI Studio in action
 
@@ -50,7 +50,7 @@ Manage language models in Installed, Verified and Explore. Browse Hugging Face, 
 </tr>
 <tr>
 <td width="50%"><b>Visual workflows</b><br><a href="docs/screenshots/05-workflow-editor.webp"><img src="docs/screenshots/05-workflow-editor.webp" alt="Visual workflow editor with AI and GitHub nodes" width="100%"></a></td>
-<td width="50%"><b>Workflow results</b><br><a href="docs/screenshots/07-workflow-result.webp"><img src="docs/screenshots/07-workflow-result.webp" alt="Completed image workflow" width="100%"></a></td>
+<td width="50%"><b>Model Library — Hugging Face integration</b><br><a href="docs/screenshots/08-model-library.webp"><img src="docs/screenshots/08-model-library.webp" alt="Model library showing installed AI models on Xbox" width="100%"></a></td>
 </tr>
 </table>
 
